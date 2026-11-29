@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="netting-00-pairs">
+<parameters>
+<param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+<param name="bu" type="string" value="CFS"/>
+<param name="security" type="string" value=""/>
+</parameters>
+<sql id="pairs" db="target" timeout="120" export="full"><![CDATA[
+
+WITH eligible AS (
+ SELECT c.trade_id,c.security_id,c.subportfolio,c.counterparty,c.contract_number,c.derivative_type,
+ c.contract_month,c.premium,c.lots_to_be_netted,c.trade_date,c.market_action,vd.value_date,vd.settlement_date,si.maturity_date,
+ count(*) OVER (PARTITION BY c.derivative_type,c.contract_month,c.contract_number,c.premium,sign(c.lots_to_be_netted)) AS lookup_rows,
+ CASE WHEN lower(trim(c.market_action)) IN ('bought','gotassigned','gotabandoned') THEN 'BUY'
+      WHEN lower(trim(c.market_action)) IN ('sold','exercised','abandoned') THEN 'SELL'
+      WHEN c.lots_to_be_netted>0 THEN 'BUY' ELSE 'SELL' END AS side
+ FROM opera.netting_trade_view c
+ JOIN opera.security_info_table si ON si.tenant_id=c.tenant_id AND si.business_unit=c.business_unit AND si.security_id=c.security_id
+ JOIN opera.valuation_date_table vd ON vd.tenant_id=c.tenant_id AND vd.business_unit=c.business_unit
+ WHERE c.tenant_id=:tenant AND c.business_unit=:bu
+ AND c.lots_to_be_netted<>0 AND (c.deal_status='Live' OR c.deal_status IS NULL)
+ AND si.maturity_date>=vd.settlement_date AND c.contract_month IS NOT NULL
+ AND c.derivative_type IS NOT NULL AND c.contract_number IS NOT NULL AND c.premium IS NOT NULL
+ AND (:security='' OR c.security_id=:security)
+), per_contract AS (
+ SELECT e.trade_id,e.security_id,e.subportfolio,e.counterparty,e.contract_number,e.derivative_type,e.contract_month,e.premium,
+ e.lots_to_be_netted,e.trade_date,e.value_date,e.settlement_date,e.side,
+ row_number() OVER (PARTITION BY e.security_id,e.subportfolio,e.counterparty,e.derivative_type,e.contract_month,e.side,e.contract_number
+ ORDER BY abs(e.lots_to_be_netted) DESC,e.trade_date,e.trade_id) AS contract_rank
+ FROM eligible e WHERE e.lookup_rows=1 AND e.security_id IS NOT NULL AND nullif(trim(e.counterparty),'') IS NOT NULL
+), ranked AS (
+ SELECT p.trade_id,p.security_id,p.subportfolio,p.counterparty,p.contract_number,p.derivative_type,p.contract_month,p.premium,
+ p.lots_to_be_netted,p.value_date,p.settlement_date,p.side,
+ row_number() OVER (PARTITION BY p.security_id,p.subportfolio,p.counterparty,p.derivative_type,p.contract_month,p.side
+ ORDER BY abs(p.lots_to_be_netted) DESC,p.trade_date,p.trade_id) AS side_rank
+ FROM per_contract p WHERE p.contract_rank=1
+), picked AS (
+ SELECT security_id,counterparty,subportfolio,derivative_type,contract_month,value_date,settlement_date,
+ max(CASE WHEN side='BUY' AND side_rank=1 THEN trade_id END) AS buy_trade,
+ max(CASE WHEN side='BUY' AND side_rank=1 THEN contract_number END) AS buy_contract,
+ max(CASE WHEN side='BUY' AND side_rank=1 THEN premium END) AS buy_price,
+ max(CASE WHEN side='BUY' AND side_rank=1 THEN lots_to_be_netted END) AS buy_lots,
+ max(CASE WHEN side='SELL' AND side_rank=1 THEN trade_id END) AS sell_trade,
+ max(CASE WHEN side='SELL' AND side_rank=1 THEN contract_number END) AS sell_contract,
+ max(CASE WHEN side='SELL' AND side_rank=1 THEN premium END) AS sell_price,
+ max(CASE WHEN side='SELL' AND side_rank=1 THEN lots_to_be_netted END) AS sell_lots,
+ max(CASE WHEN side='BUY' AND side_rank=2 THEN trade_id END) AS buy2_trade,
+ max(CASE WHEN side='BUY' AND side_rank=2 THEN contract_number END) AS buy2_contract,
+ max(CASE WHEN side='BUY' AND side_rank=2 THEN premium END) AS buy2_price,
+ max(CASE WHEN side='BUY' AND side_rank=2 THEN lots_to_be_netted END) AS buy2_lots,
+ max(CASE WHEN side='SELL' AND side_rank=2 THEN trade_id END) AS sell2_trade,
+ max(CASE WHEN side='SELL' AND side_rank=2 THEN contract_number END) AS sell2_contract,
+ max(CASE WHEN side='SELL' AND side_rank=2 THEN premium END) AS sell2_price,
+ max(CASE WHEN side='SELL' AND side_rank=2 THEN lots_to_be_netted END) AS sell2_lots
+ FROM ranked WHERE side_rank<=2
+ GROUP BY security_id,counterparty,subportfolio,derivative_type,contract_month,value_date,settlement_date
+)
+SELECT security_id,counterparty,subportfolio,derivative_type,contract_month,value_date,settlement_date,
+ buy_trade,buy_contract,buy_price,buy_lots,sell_trade,sell_contract,sell_price,sell_lots,
+ buy2_trade,buy2_contract,buy2_price,buy2_lots,sell2_trade,sell2_contract,sell2_price,sell2_lots,
+ least(abs(buy_lots),abs(sell_lots)) AS pair_capacity
+FROM picked WHERE buy_trade IS NOT NULL AND sell_trade IS NOT NULL
+ORDER BY CASE WHEN sell2_trade IS NOT NULL THEN 0 ELSE 1 END,security_id,counterparty,subportfolio,derivative_type,contract_month LIMIT 50
+]]></sql>
+<expect ref="pairs" rows=">=1" reason="Compatible Security ID/counterparty pairs found; this is fixture discovery, not proof of the fix"/>
+<compress id="bundle" file="netting-00-pairs.zip"><include ref="pairs"/></compress>
+</rules>

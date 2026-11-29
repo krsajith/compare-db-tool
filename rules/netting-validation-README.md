@@ -1,5 +1,7 @@
 # Netting integrity: acceptance criteria and database verification
 
+For commands that discover actual Security ID/counterparty BUY/SELL pairs and automatically use captured quantities/versions, start with [netting-full-commands.md](netting-full-commands.md). It uses `netting-00-pairs.xml` and the dot-sourced `netting-session.ps1` helper. The original lower-level rules below remain directly usable.
+
 For backend PR 348 and UI PR 245. These rules are read-only and target the actual JPA tables `opera.netting_id_table` and `opera.netting_id_cancelled_table`, not the older similarly named history tables. They do not submit uploads, net trades, cancel trades, repair records or prove UI validation by themselves. Perform business actions through the deployed UI/API; run these rules before/after those actions.
 
 ## Rules and verdicts
