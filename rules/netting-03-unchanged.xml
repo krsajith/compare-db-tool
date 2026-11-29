@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="netting-03-unchanged">
+<parameters>
+<param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+<param name="bu" type="string" value="CFS"/>
+<param name="tradeA" type="string" value="REPLACE-BUY-TRADE"/>
+<param name="tradeB" type="string" value="REPLACE-SELL-TRADE"/>
+<param name="tradeC" type="string" value="REPLACE-SELL-TRADE"/>
+<param name="dealsCount" type="integer" value="0"/>
+<param name="dealsHash" type="string" value="CAPTURE-BASELINE-FIRST"/>
+<param name="clonesCount" type="integer" value="0"/>
+<param name="clonesHash" type="string" value="CAPTURE-BASELINE-FIRST"/>
+<param name="historyCount" type="integer" value="0"/>
+<param name="historyHash" type="string" value="CAPTURE-BASELINE-FIRST"/>
+<param name="cancelledCount" type="integer" value="0"/>
+<param name="cancelledHash" type="string" value="CAPTURE-BASELINE-FIRST"/>
+<param name="activeCount" type="integer" value="0"/>
+<param name="activeHash" type="string" value="CAPTURE-BASELINE-FIRST"/>
+</parameters>
+<check expr="not #isBlank(#tradeA) and not #isBlank(#tradeB) and not #isBlank(#tradeC)" message="Supply the selected source trade IDs; repeat an ID when fewer than three are needed."/>
+<sql id="actual" db="target" timeout="120" export="full"><![CDATA[
+WITH roots AS (SELECT DISTINCT trade_id FROM (VALUES (CAST(:tradeA AS text)),(CAST(:tradeB AS text)),(CAST(:tradeC AS text))) v(trade_id)), states AS (
+SELECT 'deals'::text AS table_name,count(*) AS row_count,md5(COALESCE(string_agg(to_jsonb(t)::text,chr(10) ORDER BY t.uuid::text),'')) AS state_hash FROM opera.deal_ticket_table t WHERE t.tenant_id=:tenant AND t.business_unit=:bu AND EXISTS (SELECT 1 FROM roots r WHERE t.trade_id=r.trade_id OR (t.trade_id LIKE 'NET-%' AND right(t.trade_id,length(r.trade_id)+1)='-'||r.trade_id))
+UNION ALL
+SELECT 'clones'::text AS table_name,count(*) AS row_count,md5(COALESCE(string_agg(to_jsonb(t)::text,chr(10) ORDER BY t.uuid::text),'')) AS state_hash FROM opera.cloned_deal_ticket_table t WHERE t.tenant_id=:tenant AND t.business_unit=:bu AND EXISTS (SELECT 1 FROM roots r WHERE t.trade_id=r.trade_id OR (t.trade_id LIKE 'NET-%' AND right(t.trade_id,length(r.trade_id)+1)='-'||r.trade_id))
+UNION ALL
+SELECT 'history'::text AS table_name,count(*) AS row_count,md5(COALESCE(string_agg(to_jsonb(t)::text,chr(10) ORDER BY t.uuid::text),'')) AS state_hash FROM opera.netting_id_table t WHERE t.tenant_id=:tenant AND t.business_unit=:bu AND EXISTS (SELECT 1 FROM roots r WHERE t.trade_id=r.trade_id OR (t.trade_id LIKE 'NET-%' AND right(t.trade_id,length(r.trade_id)+1)='-'||r.trade_id))
+UNION ALL
+SELECT 'cancelled'::text AS table_name,count(*) AS row_count,md5(COALESCE(string_agg(to_jsonb(t)::text,chr(10) ORDER BY t.uuid::text),'')) AS state_hash FROM opera.netting_id_cancelled_table t WHERE t.tenant_id=:tenant AND t.business_unit=:bu AND EXISTS (SELECT 1 FROM roots r WHERE t.trade_id=r.trade_id OR (t.trade_id LIKE 'NET-%' AND right(t.trade_id,length(r.trade_id)+1)='-'||r.trade_id))
+UNION ALL
+SELECT 'active'::text AS table_name,count(*) AS row_count,md5(COALESCE(string_agg(to_jsonb(t)::text,chr(10) ORDER BY t.uuid::text),'')) AS state_hash FROM opera.deal_active_lots_table t WHERE t.tenant_id=:tenant AND t.business_unit=:bu AND EXISTS (SELECT 1 FROM roots r WHERE t.trade_id=r.trade_id OR (t.trade_id LIKE 'NET-%' AND right(t.trade_id,length(r.trade_id)+1)='-'||r.trade_id)))
+SELECT table_name,row_count,state_hash,CAST(:tenant AS text) AS tenant_id,CAST(:bu AS text) AS business_unit,
+CAST(:tradeA AS text) AS trade_a,CAST(:tradeB AS text) AS trade_b,CAST(:tradeC AS text) AS trade_c FROM states ORDER BY table_name
+]]></sql>
+<sql id="expected" db="target" timeout="120" export="full"><![CDATA[
+SELECT 'deals'::text AS table_name,CAST(:dealsCount AS bigint) AS row_count,CAST(:dealsHash AS text) AS state_hash,CAST(:tenant AS text) AS tenant_id,CAST(:bu AS text) AS business_unit,CAST(:tradeA AS text) AS trade_a,CAST(:tradeB AS text) AS trade_b,CAST(:tradeC AS text) AS trade_c
+UNION ALL
+SELECT 'clones'::text AS table_name,CAST(:clonesCount AS bigint) AS row_count,CAST(:clonesHash AS text) AS state_hash,CAST(:tenant AS text) AS tenant_id,CAST(:bu AS text) AS business_unit,CAST(:tradeA AS text) AS trade_a,CAST(:tradeB AS text) AS trade_b,CAST(:tradeC AS text) AS trade_c
+UNION ALL
+SELECT 'history'::text AS table_name,CAST(:historyCount AS bigint) AS row_count,CAST(:historyHash AS text) AS state_hash,CAST(:tenant AS text) AS tenant_id,CAST(:bu AS text) AS business_unit,CAST(:tradeA AS text) AS trade_a,CAST(:tradeB AS text) AS trade_b,CAST(:tradeC AS text) AS trade_c
+UNION ALL
+SELECT 'cancelled'::text AS table_name,CAST(:cancelledCount AS bigint) AS row_count,CAST(:cancelledHash AS text) AS state_hash,CAST(:tenant AS text) AS tenant_id,CAST(:bu AS text) AS business_unit,CAST(:tradeA AS text) AS trade_a,CAST(:tradeB AS text) AS trade_b,CAST(:tradeC AS text) AS trade_c
+UNION ALL
+SELECT 'active'::text AS table_name,CAST(:activeCount AS bigint) AS row_count,CAST(:activeHash AS text) AS state_hash,CAST(:tenant AS text) AS tenant_id,CAST(:bu AS text) AS business_unit,CAST(:tradeA AS text) AS trade_a,CAST(:tradeB AS text) AS trade_b,CAST(:tradeC AS text) AS trade_c
+]]></sql>
+<compare id="unchanged" source="expected" target="actual" export="full"><key columns="table_name"/></compare>
+<expect ref="unchanged" matched="5" equal="5" different="0" only-source="0" only-target="0" duplicates="0" reason="Scoped persistence rows match the captured baseline exactly, including audit fields"/>
+<compress id="bundle" file="netting-03-unchanged.zip"><include ref="expected"/><include ref="actual"/><include ref="unchanged"/></compress>
+</rules>

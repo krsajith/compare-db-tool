@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="netting-01-candidates">
+<parameters>
+<param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+<param name="bu" type="string" value="CFS"/>
+<param name="security" type="string" value=""/>
+</parameters>
+<sql id="candidates" db="target" timeout="120" export="full"><![CDATA[
+WITH eligible AS (
+ SELECT c.trade_id,c.security_id,c.subportfolio,c.counterparty,c.contract_number,c.derivative_type,
+ c.contract_month,c.premium,c.lots_to_be_netted,c.trade_date,c.market_action,vd.value_date,vd.settlement_date,si.maturity_date,
+ CASE WHEN lower(trim(c.market_action)) IN ('bought','gotassigned','gotabandoned') THEN 'BUY'
+      WHEN lower(trim(c.market_action)) IN ('sold','exercised','abandoned') THEN 'SELL'
+      WHEN c.lots_to_be_netted>0 THEN 'BUY' ELSE 'SELL' END AS side
+ FROM opera.netting_trade_view c
+ JOIN opera.security_info_table si ON si.tenant_id=c.tenant_id AND si.business_unit=c.business_unit AND si.security_id=c.security_id
+ JOIN opera.valuation_date_table vd ON vd.tenant_id=c.tenant_id AND vd.business_unit=c.business_unit
+ WHERE c.tenant_id=:tenant AND c.business_unit=:bu
+ AND c.lots_to_be_netted<>0 AND (c.deal_status='Live' OR c.deal_status IS NULL)
+ AND si.maturity_date>=vd.settlement_date AND c.contract_month IS NOT NULL
+ AND c.derivative_type IS NOT NULL AND c.contract_number IS NOT NULL AND c.premium IS NOT NULL
+ AND (:security='' OR c.security_id=:security)
+), groups AS (
+ SELECT security_id,subportfolio,counterparty,derivative_type,contract_month,
+ count(DISTINCT CASE WHEN side='BUY' THEN contract_number END) AS buy_contracts,
+ count(DISTINCT CASE WHEN side='SELL' THEN contract_number END) AS sell_contracts
+ FROM eligible GROUP BY security_id,subportfolio,counterparty,derivative_type,contract_month
+ HAVING count(DISTINCT CASE WHEN side='BUY' THEN contract_number END)>=1
+ AND count(DISTINCT CASE WHEN side='SELL' THEN contract_number END)>=1
+ ORDER BY security_id,subportfolio,counterparty,derivative_type,contract_month LIMIT 20
+), ranked AS (
+ SELECT e.trade_id,e.security_id,e.subportfolio,e.counterparty,e.contract_number,e.derivative_type,
+ e.contract_month,e.premium,e.lots_to_be_netted,e.trade_date,e.market_action,e.value_date,e.settlement_date,e.maturity_date,e.side,
+ g.buy_contracts,g.sell_contracts,
+ count(*) OVER (PARTITION BY e.derivative_type,e.contract_month,e.contract_number,e.premium,e.side) AS lookup_rows_in_sample_groups,
+ row_number() OVER (PARTITION BY e.security_id,e.subportfolio,e.counterparty,e.derivative_type,e.contract_month,e.side
+ ORDER BY e.trade_date NULLS LAST,e.premium,e.trade_id) AS side_rank
+ FROM eligible e JOIN groups g ON e.security_id=g.security_id AND e.subportfolio IS NOT DISTINCT FROM g.subportfolio
+ AND e.counterparty IS NOT DISTINCT FROM g.counterparty AND e.derivative_type=g.derivative_type AND e.contract_month=g.contract_month
+)
+SELECT trade_id,security_id,subportfolio,counterparty,contract_number,derivative_type,contract_month,premium,
+lots_to_be_netted,side,trade_date,value_date,settlement_date,maturity_date,buy_contracts,sell_contracts,lookup_rows_in_sample_groups
+FROM ranked WHERE side_rank<=10 ORDER BY security_id,subportfolio,counterparty,derivative_type,contract_month,side,side_rank
+]]></sql>
+<sql id="valuation" db="target" timeout="120" export="full"><![CDATA[
+SELECT value_date,settlement_date,business_unit FROM opera.valuation_date_table WHERE tenant_id=:tenant AND business_unit=:bu
+]]></sql>
+<expect ref="valuation" rows="1" reason="Exactly one tenant/BU valuation record is required"/>
+<expect ref="candidates" rows=">=2" reason="Potential fixtures found; discovery PASS is not a functional-test PASS"/>
+<compress id="bundle" file="netting-01-candidates.zip"><include ref="candidates"/><include ref="valuation"/></compress>
+</rules>

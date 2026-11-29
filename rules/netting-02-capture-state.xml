@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="netting-02-capture-state">
+<parameters>
+<param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+<param name="bu" type="string" value="CFS"/>
+<param name="tradeA" type="string" value="REPLACE-BUY-TRADE"/>
+<param name="tradeB" type="string" value="REPLACE-SELL-TRADE"/>
+<param name="tradeC" type="string" value="REPLACE-SELL-TRADE"/>
+</parameters>
+<check expr="not #isBlank(#tradeA) and not #isBlank(#tradeB) and not #isBlank(#tradeC)" message="Supply the selected source trade IDs; repeat an ID when fewer than three are needed."/>
+<sql id="fixtures" db="target" timeout="120" export="full"><![CDATA[
+WITH roots AS (SELECT DISTINCT trade_id FROM (VALUES (CAST(:tradeA AS text)),(CAST(:tradeB AS text)),(CAST(:tradeC AS text))) v(trade_id))
+SELECT r.trade_id,c.original_lots,c.active_lots,c.lots_to_be_netted,c.netted_lots,c.netting_id,c.netting_date,c.version_no,
+c.contract_number,c.security_id,c.premium,c.market_action,
+(SELECT count(*) FROM opera.netting_trade_view n WHERE n.tenant_id=:tenant AND n.business_unit=:bu
+ AND lower(n.derivative_type)=lower(si.derivative_type) AND n.contract_month=si.contract_month
+ AND n.contract_number=c.contract_number AND n.premium=c.premium
+ AND n.lots_to_be_netted<>0 AND sign(n.lots_to_be_netted)=sign(c.original_lots)
+ AND (n.deal_status='Live' OR n.deal_status IS NULL)
+ AND EXISTS (SELECT 1 FROM opera.security_info_table ns JOIN opera.valuation_date_table vd
+ ON vd.tenant_id=ns.tenant_id AND vd.business_unit=ns.business_unit
+ WHERE ns.tenant_id=n.tenant_id AND ns.business_unit=n.business_unit AND ns.security_id=n.security_id
+ AND ns.maturity_date>=vd.settlement_date)) AS contract_lookup_rows,
+(SELECT count(*) FROM opera.cloned_deal_ticket_table x WHERE x.tenant_id=:tenant AND x.business_unit=:bu AND x.trade_id=r.trade_id) AS clone_count,
+(SELECT count(*) FROM opera.deal_ticket_table d WHERE d.tenant_id=:tenant AND d.business_unit=:bu AND d.trade_id=r.trade_id AND d.is_latest_version=1) AS latest_count
+FROM roots r LEFT JOIN opera.cloned_deal_ticket_table c ON c.tenant_id=:tenant AND c.business_unit=:bu AND c.trade_id=r.trade_id LEFT JOIN opera.security_info_table si ON si.tenant_id=c.tenant_id AND si.business_unit=c.business_unit AND si.security_id=c.security_id ORDER BY r.trade_id
+]]></sql>
+<sql id="state" db="target" timeout="120" export="full"><![CDATA[
+WITH roots AS (SELECT DISTINCT trade_id FROM (VALUES (CAST(:tradeA AS text)),(CAST(:tradeB AS text)),(CAST(:tradeC AS text))) v(trade_id)), states AS (
+SELECT 'deals'::text AS table_name,count(*) AS row_count,md5(COALESCE(string_agg(to_jsonb(t)::text,chr(10) ORDER BY t.uuid::text),'')) AS state_hash FROM opera.deal_ticket_table t WHERE t.tenant_id=:tenant AND t.business_unit=:bu AND EXISTS (SELECT 1 FROM roots r WHERE t.trade_id=r.trade_id OR (t.trade_id LIKE 'NET-%' AND right(t.trade_id,length(r.trade_id)+1)='-'||r.trade_id))
+UNION ALL
+SELECT 'clones'::text AS table_name,count(*) AS row_count,md5(COALESCE(string_agg(to_jsonb(t)::text,chr(10) ORDER BY t.uuid::text),'')) AS state_hash FROM opera.cloned_deal_ticket_table t WHERE t.tenant_id=:tenant AND t.business_unit=:bu AND EXISTS (SELECT 1 FROM roots r WHERE t.trade_id=r.trade_id OR (t.trade_id LIKE 'NET-%' AND right(t.trade_id,length(r.trade_id)+1)='-'||r.trade_id))
+UNION ALL
+SELECT 'history'::text AS table_name,count(*) AS row_count,md5(COALESCE(string_agg(to_jsonb(t)::text,chr(10) ORDER BY t.uuid::text),'')) AS state_hash FROM opera.netting_id_table t WHERE t.tenant_id=:tenant AND t.business_unit=:bu AND EXISTS (SELECT 1 FROM roots r WHERE t.trade_id=r.trade_id OR (t.trade_id LIKE 'NET-%' AND right(t.trade_id,length(r.trade_id)+1)='-'||r.trade_id))
+UNION ALL
+SELECT 'cancelled'::text AS table_name,count(*) AS row_count,md5(COALESCE(string_agg(to_jsonb(t)::text,chr(10) ORDER BY t.uuid::text),'')) AS state_hash FROM opera.netting_id_cancelled_table t WHERE t.tenant_id=:tenant AND t.business_unit=:bu AND EXISTS (SELECT 1 FROM roots r WHERE t.trade_id=r.trade_id OR (t.trade_id LIKE 'NET-%' AND right(t.trade_id,length(r.trade_id)+1)='-'||r.trade_id))
+UNION ALL
+SELECT 'active'::text AS table_name,count(*) AS row_count,md5(COALESCE(string_agg(to_jsonb(t)::text,chr(10) ORDER BY t.uuid::text),'')) AS state_hash FROM opera.deal_active_lots_table t WHERE t.tenant_id=:tenant AND t.business_unit=:bu AND EXISTS (SELECT 1 FROM roots r WHERE t.trade_id=r.trade_id OR (t.trade_id LIKE 'NET-%' AND right(t.trade_id,length(r.trade_id)+1)='-'||r.trade_id)))
+SELECT table_name,row_count,state_hash,CAST(:tenant AS text) AS tenant_id,CAST(:bu AS text) AS business_unit,
+CAST(:tradeA AS text) AS trade_a,CAST(:tradeB AS text) AS trade_b,CAST(:tradeC AS text) AS trade_c FROM states ORDER BY table_name
+]]></sql>
+<expect ref="fixtures" column="clone_count" each="true" equals="1" reason="Every selected source trade exists exactly once"/>
+<expect ref="fixtures" column="latest_count" each="true" equals="1" reason="Each source trade has exactly one latest version"/>
+<expect ref="state" rows="5" reason="Captured five persistence-table fingerprints; not an unchanged-state verdict yet"/>
+<compress id="bundle" file="netting-02-capture-state.zip"><include ref="fixtures"/><include ref="state"/></compress>
+</rules>

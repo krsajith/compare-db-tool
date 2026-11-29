@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="netting-05-cancel">
+<parameters>
+<param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+<param name="bu" type="string" value="CFS"/>
+<param name="trade" type="string" value="REPLACE-TRADE"/>
+<param name="cancelledId" type="string" value="REPLACE-CANCELLED-ID"/>
+<param name="originalSigned" type="decimal" value="-10"/>
+<param name="restoredSigned" type="decimal" value="-10"/>
+<param name="eventLots" type="decimal" value="4"/>
+<param name="beforeCancelVersion" type="integer" value="1"/>
+<param name="valueDate" type="date" value="2026-11-29"/>
+<param name="expectedPriorId" type="string" value=""/>
+<param name="expectedPriorDate" type="date" value="2000-01-01"/>
+<param name="expectedTrades" type="integer" value="2"/>
+</parameters>
+<check expr="#eventLots &gt; 0 and #restoredSigned != 0 and #abs(#restoredSigned) &lt;= #abs(#originalSigned)" message="Use the known signed pre-event lots as restoredSigned; eventLots is positive."/>
+<sql id="expected" db="target" timeout="120" export="full"><![CDATA[
+SELECT CAST(:trade AS text) AS trade_id,CAST(:restoredSigned AS numeric) AS clone_active,CAST(:restoredSigned AS numeric) AS clone_remaining,
+CAST(:originalSigned AS numeric)-CAST(:restoredSigned AS numeric) AS clone_netted,
+CAST(:originalSigned AS numeric) AS clone_original,CAST(:originalSigned AS numeric) AS source_original,
+CASE WHEN :originalSigned=:restoredSigned THEN 'not_netted' ELSE 'partially_netted' END AS clone_status,
+CAST('Live' AS text) AS source_status,nullif(CAST(:expectedPriorId AS text),'') AS clone_netting_id,
+CASE WHEN :expectedPriorId='' THEN CAST(NULL AS date) ELSE CAST(:expectedPriorDate AS date) END AS clone_date,
+CAST(:restoredSigned AS numeric) AS source_remaining,CAST(:beforeCancelVersion AS bigint)+1 AS source_version,
+CAST(:restoredSigned AS numeric) AS cancelled_active,
+CASE WHEN :originalSigned<0 THEN -CAST(:eventLots AS numeric) ELSE CAST(:eventLots AS numeric) END AS cancelled_netted,
+CAST(:valueDate AS date) AS cancelled_date,CAST(:restoredSigned AS numeric) AS source_active_row
+]]></sql>
+<sql id="actual" db="target" timeout="120" export="full"><![CDATA[
+SELECT c.trade_id,c.active_lots AS clone_active,c.lots_to_be_netted AS clone_remaining,c.netted_lots AS clone_netted,
+c.original_lots AS clone_original,d.original_lots AS source_original,c.netting_status AS clone_status,d.deal_status AS source_status,
+c.netting_id AS clone_netting_id,c.netting_date AS clone_date,d.lots_to_be_netted AS source_remaining,d.version_no AS source_version,
+h.active_lots AS cancelled_active,h.netted_lots AS cancelled_netted,h.netting_date AS cancelled_date,a.active_lots AS source_active_row
+FROM opera.cloned_deal_ticket_table c
+JOIN opera.deal_ticket_table d ON d.tenant_id=c.tenant_id AND d.business_unit=c.business_unit AND d.trade_id=c.trade_id AND d.is_latest_version=1
+JOIN opera.netting_id_cancelled_table h ON h.tenant_id=c.tenant_id AND h.business_unit=c.business_unit AND h.trade_id=c.trade_id AND h.netting_id=:cancelledId
+JOIN opera.deal_active_lots_table a ON a.tenant_id=c.tenant_id AND a.business_unit=c.business_unit AND a.trade_id=c.trade_id AND a.value_date=:valueDate
+WHERE c.tenant_id=:tenant AND c.business_unit=:bu AND c.trade_id=:trade
+]]></sql>
+<sql id="cleanup" db="target" timeout="120" export="full"><![CDATA[
+SELECT
+(SELECT count(*) FROM opera.netting_id_table WHERE tenant_id=:tenant AND business_unit=:bu AND netting_id=:cancelledId) AS active_event_rows,
+(SELECT count(*) FROM opera.netting_id_cancelled_table WHERE tenant_id=:tenant AND business_unit=:bu AND netting_id=:cancelledId) AS cancelled_event_rows,
+(SELECT count(*) FROM opera.deal_ticket_table WHERE tenant_id=:tenant AND business_unit=:bu AND trade_id=:cancelledId||'-'||:trade) AS synthetic_deals,
+(SELECT count(*) FROM opera.cloned_deal_ticket_table WHERE tenant_id=:tenant AND business_unit=:bu AND trade_id=:cancelledId||'-'||:trade) AS synthetic_clones,
+(SELECT count(*) FROM opera.deal_active_lots_table WHERE tenant_id=:tenant AND business_unit=:bu AND trade_id=:cancelledId||'-'||:trade) AS synthetic_active
+]]></sql>
+<compare id="cancel" source="expected" target="actual" export="full"><key columns="trade_id"/><column name="clone_original" numeric="true" round="6"/><column name="source_original" numeric="true" round="6"/><column name="clone_active" numeric="true" round="6"/><column name="clone_remaining" numeric="true" round="6"/><column name="clone_netted" numeric="true" round="6"/><column name="source_remaining" numeric="true" round="6"/><column name="cancelled_active" numeric="true" round="6"/><column name="cancelled_netted" numeric="true" round="6"/><column name="source_active_row" numeric="true" round="6"/></compare>
+<expect ref="cancel" matched="1" equal="1" different="0" only-source="0" only-target="0" duplicates="0" reason="Exactly one complete persisted trade matches the independent expected state"/>
+<expect ref="cleanup" column="active_event_rows" equals="0" reason="Cancelled batch is absent from active history"/>
+<expect expr="#cleanup.first.cancelled_event_rows == #expectedTrades" reason="Every affected event row moved to cancelled history"/>
+<expect ref="cleanup" column="synthetic_deals" equals="0" reason="Cancelled synthetic rows were removed"/>
+<expect ref="cleanup" column="synthetic_clones" equals="0" reason="Cancelled synthetic rows were removed"/>
+<expect ref="cleanup" column="synthetic_active" equals="0" reason="Cancelled synthetic rows were removed"/>
+<compress id="bundle" file="netting-05-cancel.zip"><include ref="expected"/><include ref="actual"/><include ref="cleanup"/><include ref="cancel"/></compress>
+</rules>

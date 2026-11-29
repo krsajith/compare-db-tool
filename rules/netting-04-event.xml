@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="netting-04-event">
+<parameters>
+<param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+<param name="bu" type="string" value="CFS"/>
+<param name="trade" type="string" value="REPLACE-TRADE"/>
+<param name="nettingId" type="string" value="REPLACE-NETTING-ID"/>
+<param name="beforeSigned" type="decimal" value="-10"/>
+<param name="cumulativeBefore" type="decimal" value="0"/>
+<param name="eventLots" type="decimal" value="4"/>
+<param name="beforeVersion" type="integer" value="0"/>
+<param name="valueDate" type="date" value="2026-11-29"/>
+<param name="settlementDate" type="date" value="2026-11-30"/>
+<param name="expectedTrades" type="integer" value="2"/>
+<param name="batchLots" type="decimal" value="4"/>
+</parameters>
+<check expr="#eventLots &gt; 0 and #abs(#beforeSigned) &gt;= #eventLots and #expectedTrades &gt;= 2 and #batchLots &gt;= #eventLots" message="Supply pre-action signed lots, positive quantity, affected-trade count and total matched batch lots."/>
+<sql id="expected" db="target" timeout="120" export="full"><![CDATA[
+WITH x AS (SELECT CAST(:beforeSigned AS numeric) AS before_lots,
+CASE WHEN :beforeSigned<0 THEN -CAST(:eventLots AS numeric) ELSE CAST(:eventLots AS numeric) END AS signed_event)
+SELECT CAST(:trade AS text) AS trade_id,before_lots-signed_event AS clone_active,before_lots-signed_event AS clone_remaining,
+CAST(:cumulativeBefore AS numeric)+signed_event AS clone_netted,
+before_lots+CAST(:cumulativeBefore AS numeric) AS clone_original,before_lots+CAST(:cumulativeBefore AS numeric) AS source_original,
+CASE WHEN before_lots=signed_event THEN 'fully_netted' ELSE 'partially_netted' END AS clone_status,
+CASE WHEN before_lots=signed_event THEN 'Dead' ELSE 'Live' END AS source_status,CAST(:nettingId AS text) AS clone_netting_id,CAST(:valueDate AS date) AS clone_date,
+before_lots AS history_active,signed_event AS history_netted,CAST(:valueDate AS date) AS history_date,
+before_lots-signed_event AS source_remaining,CAST(:beforeVersion AS bigint)+1 AS source_version,
+CASE WHEN before_lots=signed_event THEN 1 ELSE 0 END AS source_done,
+signed_event AS synthetic_active,signed_event AS synthetic_netted,CAST(:valueDate AS date) AS synthetic_date,
+CAST(:settlementDate AS date) AS synthetic_transaction_date,CAST(0 AS numeric) AS synthetic_original,CAST(0 AS numeric) AS synthetic_remaining,
+before_lots-signed_event AS source_active_row,signed_event AS synthetic_active_row FROM x
+]]></sql>
+<sql id="actual" db="target" timeout="120" export="full"><![CDATA[
+SELECT c.trade_id,c.active_lots AS clone_active,c.lots_to_be_netted AS clone_remaining,c.netted_lots AS clone_netted,
+c.original_lots AS clone_original,d.original_lots AS source_original,c.netting_status AS clone_status,d.deal_status AS source_status,
+c.netting_id AS clone_netting_id,c.netting_date AS clone_date,h.active_lots AS history_active,h.netted_lots AS history_netted,h.netting_date AS history_date,
+d.lots_to_be_netted AS source_remaining,d.version_no AS source_version,d.is_netting_done AS source_done,
+s.active_lots AS synthetic_active,s.netted_lots AS synthetic_netted,s.netting_date AS synthetic_date,
+sd.transaction_date AS synthetic_transaction_date,sd.original_lots AS synthetic_original,sd.lots_to_be_netted AS synthetic_remaining,
+a.active_lots AS source_active_row,sa.active_lots AS synthetic_active_row
+FROM opera.cloned_deal_ticket_table c
+JOIN opera.netting_id_table h ON h.tenant_id=c.tenant_id AND h.business_unit=c.business_unit AND h.trade_id=c.trade_id AND h.netting_id=:nettingId
+JOIN opera.deal_ticket_table d ON d.tenant_id=c.tenant_id AND d.business_unit=c.business_unit AND d.trade_id=c.trade_id AND d.is_latest_version=1
+JOIN opera.cloned_deal_ticket_table s ON s.tenant_id=c.tenant_id AND s.business_unit=c.business_unit AND s.trade_id=:nettingId||'-'||c.trade_id
+JOIN opera.deal_ticket_table sd ON sd.tenant_id=c.tenant_id AND sd.business_unit=c.business_unit AND sd.trade_id=s.trade_id AND sd.is_latest_version=1
+JOIN opera.deal_active_lots_table a ON a.tenant_id=c.tenant_id AND a.business_unit=c.business_unit AND a.trade_id=c.trade_id AND a.value_date=:valueDate
+JOIN opera.deal_active_lots_table sa ON sa.tenant_id=c.tenant_id AND sa.business_unit=c.business_unit AND sa.trade_id=s.trade_id AND sa.value_date=:valueDate
+WHERE c.tenant_id=:tenant AND c.business_unit=:bu AND c.trade_id=:trade
+]]></sql>
+<sql id="batch" db="target" timeout="120" export="full"><![CDATA[
+SELECT count(*) AS trade_rows,count(DISTINCT trade_id) AS distinct_trades,round(COALESCE(sum(netted_lots::numeric),0),6) AS signed_total,
+round(COALESCE(sum(abs(netted_lots::numeric)),0),6) AS absolute_total FROM opera.netting_id_table WHERE tenant_id=:tenant AND business_unit=:bu AND netting_id=:nettingId
+]]></sql>
+<compare id="event" source="expected" target="actual" export="full"><key columns="trade_id"/><column name="clone_original" numeric="true" round="6"/><column name="source_original" numeric="true" round="6"/><column name="clone_active" numeric="true" round="6"/><column name="clone_remaining" numeric="true" round="6"/><column name="clone_netted" numeric="true" round="6"/><column name="history_active" numeric="true" round="6"/><column name="history_netted" numeric="true" round="6"/><column name="source_remaining" numeric="true" round="6"/><column name="synthetic_active" numeric="true" round="6"/><column name="synthetic_netted" numeric="true" round="6"/><column name="synthetic_original" numeric="true" round="6"/><column name="synthetic_remaining" numeric="true" round="6"/><column name="source_active_row" numeric="true" round="6"/><column name="synthetic_active_row" numeric="true" round="6"/></compare>
+<expect ref="event" matched="1" equal="1" different="0" only-source="0" only-target="0" duplicates="0" reason="Exactly one complete persisted trade matches the independent expected state"/>
+<expect expr="#batch.first.trade_rows == #expectedTrades and #batch.first.distinct_trades == #expectedTrades" reason="Exactly the expected distinct source trades were affected"/>
+<expect ref="batch" column="signed_total" equals="0" reason="Signed BUY and SELL event lots balance"/>
+<expect expr="#abs(#batch.first.absolute_total - 2 * #batchLots) &lt; 0.0000005" reason="Batch absolute lots equal twice the matched quantity"/>
+<compress id="bundle" file="netting-04-event.zip"><include ref="expected"/><include ref="actual"/><include ref="batch"/><include ref="event"/></compress>
+</rules>
