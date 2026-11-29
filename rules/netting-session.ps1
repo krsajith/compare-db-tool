@@ -10,6 +10,15 @@ $script:NettingBU = $BU
 $script:NettingPairs = @()
 $script:NettingPair = $null
 
+function Read-NettingCsv([string]$Path) {
+    Import-Csv -LiteralPath $Path | ForEach-Object {
+        foreach ($property in $_.PSObject.Properties) {
+            if ($property.Value -ceq '\N') { $property.Value = $null }
+        }
+        $_
+    }
+}
+
 function Convert-NettingNumber([string]$Value) {
     if ([string]::IsNullOrWhiteSpace($Value)) { throw 'A required baseline quantity/version is NULL. Choose a clean fixture.' }
     return [decimal]::Parse($Value, [System.Globalization.NumberStyles]::Number, [System.Globalization.CultureInfo]::InvariantCulture)
@@ -28,7 +37,7 @@ function Find-NettingPairs([string]$Security = '') {
     $resultBase = Invoke-NettingRule 'netting-00-pairs' @('--param', "security=$Security")
     $csv = @(Get-ChildItem -LiteralPath $resultBase -Recurse -File -Filter pairs.csv)
     if ($csv.Count -ne 1) { throw 'Expected exactly one pairs.csv in this run.' }
-    $script:NettingPairs = @(Import-Csv -LiteralPath $csv[0].FullName)
+    $script:NettingPairs = @(Read-NettingCsv $csv[0].FullName)
     $index = 0
     $script:NettingPairs | ForEach-Object {
         $index++
@@ -104,7 +113,7 @@ function Save-NettingState([string[]]$Trades) {
         Tenant=$script:NettingTenant;BU=$script:NettingBU;Environment=$script:NettingEnvironment;
         ValueDate=$script:NettingPair.value_date;SettlementDate=$script:NettingPair.settlement_date}
     $capture | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $resultBase 'session-capture.json') -Encoding UTF8
-    Import-Csv -LiteralPath $capture.FixturesCsv | Format-Table trade_id,original_lots,lots_to_be_netted,netted_lots,version_no,netting_id,contract_lookup_rows -AutoSize -Wrap | Out-Host
+    Read-NettingCsv $capture.FixturesCsv | Format-Table trade_id,original_lots,lots_to_be_netted,netted_lots,version_no,netting_id,contract_lookup_rows -AutoSize -Wrap | Out-Host
     Write-Host "Baseline: $($capture.StateCsv)"
     return $capture
 }
@@ -117,7 +126,7 @@ function Assert-NettingCapture($Capture) {
 
 function Get-NettingFixture($Capture,[string]$Trade) {
     Assert-NettingCapture $Capture
-    $matchesForTrade = @(Import-Csv -LiteralPath $Capture.FixturesCsv | Where-Object { $_.trade_id -ceq $Trade })
+    $matchesForTrade = @(Read-NettingCsv $Capture.FixturesCsv | Where-Object { $_.trade_id -ceq $Trade })
     if ($matchesForTrade.Count -ne 1) { throw 'Capture needs exactly one fixture row for the requested Trade ID.' }
     return $matchesForTrade[0]
 }
