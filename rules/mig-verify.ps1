@@ -2,12 +2,14 @@
 param(
     [Parameter(Mandatory)][ValidateSet('postgres-dev','postgres-uat')][string]$TargetEnv,
     [string]$Tenant = '227cd5f5-4498-4dba-bda9-05b8edc41113',
-    [switch]$WithLegacy   # adds the legacy MySQL object-gap rules (needs mysql-oprdb02 access, slower)
+    [switch]$WithLegacy,  # adds the legacy MySQL object-gap rules (needs mysql-oprdb02 access, slower)
+    [string]$FromZip,     # rerun only the rules that were not PASS in an earlier mig-verify zip
+    [string[]]$Only       # or name the rules to run, e.g. -Only mig-verify-04-spot-case,mig-recon-01-check
 )
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$name = "mig-verify-$TargetEnv-$stamp"
+$name = "mig-verify-$TargetEnv-$stamp" + $(if ($FromZip -or $Only) {"-rerun"} else {""})
 $runDir = Join-Path $root "out\$name"
 New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 
@@ -28,6 +30,20 @@ if ($WithLegacy) {
     $steps += @{ r='legacy-views-vs-pg-tables'; t=$false; q='Legacy views that became PG tables' }
 }
 
+if ($FromZip) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [IO.Compression.ZipFile]::OpenRead($FromZip)
+    try {
+        $e = $z.Entries | Where-Object { $_.Name -eq 'MIGRATION_VERIFY_SUMMARY.md' } | Select-Object -First 1
+        if (-not $e) { throw "No MIGRATION_VERIFY_SUMMARY.md in $FromZip" }
+        $rd = New-Object IO.StreamReader($e.Open()); $text = $rd.ReadToEnd(); $rd.Close()
+    } finally { $z.Dispose() }
+    $Only = @(); foreach ($line in ($text -split "`n")) {
+        if ($line -match '^\|\s*([^|\s]+)\s*\|\s*(\d+)\s*\|' -and [int]$Matches[2] -ne 0) { $Only += $Matches[1] } }
+    Write-Host "Rules not PASS in the earlier run: $($Only -join ', ')"
+    if ($Only.Count -eq 0) { Write-Host 'Nothing to rerun.'; return }
+}
+if ($Only) { $steps = @($steps | Where-Object { $Only -contains $_.r }) }
 $rows = @()
 foreach ($s in $steps) {
     $rule = $s.r

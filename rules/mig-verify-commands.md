@@ -51,3 +51,15 @@ Legacy-vs-new row counts per table and BU; sampled value compare on key tables; 
 ## Fixes if a rule fails (preview first, you decide)
 
 `mig-lal-02-fill.json` (cache), `mig-recon-02-rebuild.json` (recon), `spot-case-fix-dev.json` / `spot-case-fix-uat.json`, `combined-var-load*.json`.
+
+## Rerun only what failed (after fixes)
+
+```powershell
+Set-Location D:\taomish\compare-db-tool
+git pull --ff-only origin stable
+$env:JAVA_HOME = 'D:\software\jdk-21.0.7'
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+.\rules\mig-verify.ps1 -TargetEnv postgres-dev -FromZip 'C:\Users\Unnathy\Downloads\mig-verify-postgres-dev-20261130-090338.zip'
+```
+
+`-FromZip` reads the earlier summary and runs only the rules whose exit was not 0. Or name them: `-Only mig-verify-01-checks,mig-recon-01-check`. The zip is named `...-rerun.zip`.
