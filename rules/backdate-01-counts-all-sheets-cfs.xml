@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="backdate-01-counts-all-sheets-cfs">
+  <!-- Row counts of every workbook table that exists in both systems, CFS only: all rows, and rows at the value date.
+       Legacy reads the _cfs copy (or the shared table), new reads opera.NAME with tenant and business_unit CFS.
+       n_date is empty where a table has no value_date column. 59 pairs; unpaired objects are in backdate-coverage.csv.
+       Run before and after the backdate, with the param option valueDate set to the backdate. Read only. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="valueDate" type="date" value="2026-11-06"/>
+  </parameters>
+  <sql id="legacy" db="mysql-oprdb02" timeout="3600" export="full"><![CDATA[
+    SELECT 'recon_traders_snapshot' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.helper_traders_p_and_g_view_cache_table_cfs
+    UNION ALL
+    SELECT 'fx_nc_factor_cache' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.fx_nc_factor_table_cfs
+    UNION ALL
+    SELECT 'eod_realised_premium_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.eod_realised_premium_table
+    UNION ALL
+    SELECT 'valuation_date_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.valuation_date_table
+    UNION ALL
+    SELECT 'vdate_sdate_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.vdate_sdate_table
+    UNION ALL
+    SELECT 'underlying_settle_value_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.underlying_settle_value_table
+    UNION ALL
+    SELECT 'security_settlement_value_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.security_settlement_value_table_cfs
+    UNION ALL
+    SELECT 'futures_price_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.futures_price_table
+    UNION ALL
+    SELECT 'cloned_underlying_settle_value_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.cloned_underlying_settle_value_table
+    UNION ALL
+    SELECT 'cloned_underlying_traders_value_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.cloned_underlying_traders_value_table_cfs
+    UNION ALL
+    SELECT 'cloned_underlying_actual_value_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.cloned_underlying_actual_value_table
+    UNION ALL
+    SELECT 'cloned_underlying_list_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.cloned_underlying_list_table
+    UNION ALL
+    SELECT 'cloned_settlement_vol_surf_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.cloned_settlement_vol_surf_table
+    UNION ALL
+    SELECT 'cloned_traders_vol_surf_fixed_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.cloned_traders_vol_surf_fixed_table_cfs
+    UNION ALL
+    SELECT 'cloned_traders_vol_surf_float_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.cloned_traders_vol_surf_float_table_cfs
+    UNION ALL
+    SELECT 'calculated_settle_vol_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.calculated_settle_vol_table_cfs
+    UNION ALL
+    SELECT 'calculated_traders_vol_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.calculated_traders_vol_table_cfs
+    UNION ALL
+    SELECT 'fixing_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.fixing_table_cfs
+    UNION ALL
+    SELECT 'curr_mult_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.curr_mult_table
+    UNION ALL
+    SELECT 'currency_spot_mapping_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.currency_spot_mapping_table
+    UNION ALL
+    SELECT 'product_busdays_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.product_busdays_table
+    UNION ALL
+    SELECT 'cloned_deal_ticket_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.cloned_deal_ticket_table_cfs
+    UNION ALL
+    SELECT 'cloned_security_info_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.cloned_security_info_table_cfs
+    UNION ALL
+    SELECT 'security_info_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.security_info_table_cfs
+    UNION ALL
+    SELECT 'premium_fy_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.premium_fy_table_cfs
+    UNION ALL
+    SELECT 'rms_premium_paid_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.rms_premium_paid_table_cfs
+    UNION ALL
+    SELECT 'helper_netting_log_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.helper_netting_log_table
+    UNION ALL
+    SELECT 'cancel_netting_log_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.cancel_netting_log_table
+    UNION ALL
+    SELECT 'financial_year_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.financial_year_table
+    UNION ALL
+    SELECT 'subportfolio_fy_opening_balance_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.subportfolio_fy_opening_balance_table_cfs
+    UNION ALL
+    SELECT 'subportfolio_fy_monthwise_opening_balance_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.subportfolio_fy_monthwise_opening_balance_table_cfs
+    UNION ALL
+    SELECT 'product_master_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.product_master_table
+    UNION ALL
+    SELECT 'cloned_product_master_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.cloned_product_master_table
+    UNION ALL
+    SELECT 'subportfolio_product_mapping_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.subportfolio_product_mapping_table_cfs
+    UNION ALL
+    SELECT 'tr_report_subportfolio_mapping_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.tr_report_subportfolio_mapping_table_cfs
+    UNION ALL
+    SELECT 'derivative_type_call_put_id_mapping_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.derivative_type_call_put_id_mapping_table
+    UNION ALL
+    SELECT 'dbtodw_mapping' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.dbtodw_mapping
+    UNION ALL
+    SELECT 'var_product_code_mapping_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.var_product_code_mapping_table
+    UNION ALL
+    SELECT 'broker_currency_mapping_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.broker_currency_mapping_table
+    UNION ALL
+    SELECT 'rubber_report_log_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.rubber_report_log_table
+    UNION ALL
+    SELECT 'grains_report_store_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.grains_report_store_table_cfs
+    UNION ALL
+    SELECT 'query_grasa_rrr_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.query_grasa_rrr_table
+    UNION ALL
+    SELECT 'client_master_data' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.client_master_data_cfs
+    UNION ALL
+    SELECT 'client_dripping_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.client_dripping_table_cfs
+    UNION ALL
+    SELECT 'client_statement_booking_order_information_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.client_statement_booking_order_information_table_cfs
+    UNION ALL
+    SELECT 'helper_client_statement_report_view_cache_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.helper_client_statement_report_view_cache_table_cfs
+    UNION ALL
+    SELECT 'rmo_future_report_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.rmo_future_report_table_cfs
+    UNION ALL
+    SELECT 'rmo_option_report_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.rmo_option_report_table_cfs
+    UNION ALL
+    SELECT 'rmo_trade_query_report_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.rmo_trade_query_report_table
+    UNION ALL
+    SELECT 'var_report_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.var_report_table_cfs
+    UNION ALL
+    SELECT 'var_accounting_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.var_accounting_table_cfs
+    UNION ALL
+    SELECT 'var_price_vol_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.var_price_vol_table
+    UNION ALL
+    SELECT 'var_aggregation_level_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.var_aggregation_level_table_cfs
+    UNION ALL
+    SELECT 'option_cont_series_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.option_cont_series_table
+    UNION ALL
+    SELECT 'future_cont_series_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.future_cont_series_table
+    UNION ALL
+    SELECT 'accounting_report_store_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.accounting_report_store_table_cfs
+    UNION ALL
+    SELECT 'broker_deal_ticket_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.broker_deal_ticket_table_cfs
+    UNION ALL
+    SELECT 'broker_deal_upload_status_table' AS object, COUNT(*) AS n_all, COALESCE(SUM(value_date = :valueDate),0) AS n_date FROM dbsystemuat.broker_deal_upload_status_table_cfs
+    UNION ALL
+    SELECT 'broker_recon_report_table' AS object, COUNT(*) AS n_all, NULL AS n_date FROM dbsystemuat.broker_recon_report_table_cfs
+  ]]></sql>
+  <sql id="new" db="target" timeout="3600" export="full"><![CDATA[
+    SELECT 'recon_traders_snapshot' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.recon_traders_snapshot WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'fx_nc_factor_cache' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.fx_nc_factor_cache WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'eod_realised_premium_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.eod_realised_premium_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'valuation_date_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.valuation_date_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'vdate_sdate_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.vdate_sdate_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'underlying_settle_value_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.underlying_settle_value_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'security_settlement_value_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.security_settlement_value_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'futures_price_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.futures_price_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'cloned_underlying_settle_value_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.cloned_underlying_settle_value_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'cloned_underlying_traders_value_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.cloned_underlying_traders_value_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'cloned_underlying_actual_value_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.cloned_underlying_actual_value_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'cloned_underlying_list_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.cloned_underlying_list_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'cloned_settlement_vol_surf_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.cloned_settlement_vol_surf_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'cloned_traders_vol_surf_fixed_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.cloned_traders_vol_surf_fixed_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'cloned_traders_vol_surf_float_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.cloned_traders_vol_surf_float_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'calculated_settle_vol_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.calculated_settle_vol_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'calculated_traders_vol_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.calculated_traders_vol_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'fixing_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.fixing_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'curr_mult_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.curr_mult_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'currency_spot_mapping_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.currency_spot_mapping_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'product_busdays_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.product_busdays_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'cloned_deal_ticket_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.cloned_deal_ticket_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'cloned_security_info_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.cloned_security_info_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'security_info_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.security_info_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'premium_fy_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.premium_fy_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'rms_premium_paid_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.rms_premium_paid_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'helper_netting_log_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.helper_netting_log_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'cancel_netting_log_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.cancel_netting_log_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'financial_year_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.financial_year_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'subportfolio_fy_opening_balance_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.subportfolio_fy_opening_balance_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'subportfolio_fy_monthwise_opening_balance_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.subportfolio_fy_monthwise_opening_balance_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'product_master_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.product_master_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'cloned_product_master_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.cloned_product_master_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'subportfolio_product_mapping_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.subportfolio_product_mapping_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'tr_report_subportfolio_mapping_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.tr_report_subportfolio_mapping_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'derivative_type_call_put_id_mapping_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.derivative_type_call_put_id_mapping_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'dbtodw_mapping' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.dbtodw_mapping WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'var_product_code_mapping_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.var_product_code_mapping_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'broker_currency_mapping_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.broker_currency_mapping_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'rubber_report_log_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.rubber_report_log_table
+    UNION ALL
+    SELECT 'grains_report_store_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.grains_report_store_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'query_grasa_rrr_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.query_grasa_rrr_table
+    UNION ALL
+    SELECT 'client_master_data' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.client_master_data WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'client_dripping_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.client_dripping_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'client_statement_booking_order_information_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.client_statement_booking_order_information_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'helper_client_statement_report_view_cache_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.helper_client_statement_report_view_cache_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'rmo_future_report_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.rmo_future_report_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'rmo_option_report_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.rmo_option_report_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'rmo_trade_query_report_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.rmo_trade_query_report_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'var_report_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.var_report_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'var_accounting_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.var_accounting_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'var_price_vol_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.var_price_vol_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'var_aggregation_level_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.var_aggregation_level_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'option_cont_series_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.option_cont_series_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'future_cont_series_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.future_cont_series_table WHERE tenant_id = :tenant
+    UNION ALL
+    SELECT 'accounting_report_store_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.accounting_report_store_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'broker_deal_ticket_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.broker_deal_ticket_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'broker_deal_upload_status_table' AS object, count(*) AS n_all, count(*) FILTER (WHERE value_date = :valueDate) AS n_date FROM opera.broker_deal_upload_status_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL
+    SELECT 'broker_recon_report_table' AS object, count(*) AS n_all, NULL::bigint AS n_date FROM opera.broker_recon_report_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+  ]]></sql>
+  <compare id="counts" source="legacy" target="new">
+    <key columns="object"/>
+    <column name="n_all" absTol="0"/>
+    <column name="n_date" absTol="0"/>
+  </compare>
+  <expect ref="counts" different="0" only-source="0" only-target="0" duplicates="0" reason="same row counts per table, CFS, in both systems"/>
+</rules>

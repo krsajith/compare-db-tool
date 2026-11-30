@@ -1,0 +1,65 @@
+sheet,new_object,new_status,legacy_table,excel_old_text
+1 MonthEnd-EOD core,helper_eod_monthend_report_view,no PG table,helper_eod_monthend_report_table_cfs,"helper_eod_monthend_report_table (and _cfs per BU, built by sp_helper_eod_monthe"
+1 MonthEnd-EOD core,helper_traders_eod_monthend_report_view,no PG table,helper_eod_monthend_report_table_cfs,helper_eod_monthend_report_table pattern for traders (check MATLAB)
+1 MonthEnd-EOD core,helper_settle_p_and_g_view_cache_table,no PG table,helper_settle_p_and_g_view_cache_table_cfs,helper_settle_p_and_g_view_cache_table and helper_settle_p_and_g_view
+1 MonthEnd-EOD core,helper_actual_settle_p_and_g_view_cache_table,no PG table,no legacy table,helper_actual_settle_p_and_g_view_cache_table
+1 MonthEnd-EOD core,helper_traders_p_and_g_view_cache_table,no PG table,helper_traders_p_and_g_view_cache_table_cfs,helper_traders_p_and_g_view_cache_table and helper_traders_p_and_g_view
+1 MonthEnd-EOD core,recon_settle_snapshot,new table,no legacy table,"helper_settle_pricing_and_traders_pricing_table_cfs, helper_settle_pricing_subpo"
+1 MonthEnd-EOD core,recon_actual_snapshot,new table,no legacy table,helper_actual_settle_p_and_g_view_cache_table
+1 MonthEnd-EOD core,latest_active_lot,new table,no legacy table,deal_ticket_active_lots_view / helper_deal_ticket_active_lots_view
+1 MonthEnd-EOD core,fn_deal_ticket_table_with_fy_premium_source,no PG table,no legacy table,deal_ticket_table_with_fy_premium_view (_cfs per BU)
+1 MonthEnd-EOD core,fn_deal_ticket_active_lots_source,no PG table,no legacy table,deal_ticket_active_lots_view (_cfs per BU)
+1 MonthEnd-EOD core,deal_ticket_active_lots_view,no PG table,no legacy table,deal_ticket_active_lots_view
+1 MonthEnd-EOD core,deal_ticket_table_with_fy_premium_view,no PG table,no legacy table,deal_ticket_table_with_fy_premium_view
+1 MonthEnd-EOD core,fx_nc_factor_view,no PG table,no legacy table,fx_nc_factor_view
+1 MonthEnd-EOD core,refresh_fx_nc_factor_cache,no PG table,no legacy table,sp_fx_nc_factor_extract (closest)
+1 MonthEnd-EOD core,murex_nc_factor_view,no PG table,no legacy table,murex_nc_factor_view
+1 MonthEnd-EOD core,helper_settle_pricing_subportfoliovalues_view,no PG table,no legacy table,helper_settle_pricing_subportfoliovalues_view
+1 MonthEnd-EOD core,helper_traders_pricing_subportfoliovalues_view,no PG table,no legacy table,helper_traders_pricing_subportfoliovalues_view
+1 MonthEnd-EOD core,helper_settle_pricing_subportfoliovalues_report_table,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+1 MonthEnd-EOD core,sp_helper_settle_pricing_subportfoliovalues_report_input_data,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+1 MonthEnd-EOD core,valuation_financial_year_view,no PG table,no legacy table,valuation_financial_year_view
+2 Pricing & market data,futures_last_actual_price_table,new table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+2 Pricing & market data,calculated_last_actual_vol_table,new table,no legacy table,calculated_last_actual_vol_table
+2 Pricing & market data,curr_mult_view,no PG table,no legacy table,curr_mult_view
+2 Pricing & market data,update_curr_mult_table,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+3 Trade & netting,deal_ticket_table_with_latest_versions_view,no PG table,no legacy table,deal_ticket_table_with_latest_versions_view
+3 Trade & netting,netting_deal_ticket_input_data_table,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+3 Trade & netting,sp_netting_deal_ticket_input_data,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+3 Trade & netting,sp_master_virtual_netting_,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+3 Trade & netting,netted_trades_rbrchn_table,new table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+3 Trade & netting,fn_netting_pnl_report,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+3 Trade & netting,fn_greek_pandl_report,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+4 Opening bal & FY,subportfolio_fy_opening_balance_actual_table,new table,no legacy table,subportfolio_fy_opening_balance_actual_table
+4 Opening bal & FY,portfoliowise_openbalance_table,new table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+4 Opening bal & FY,portfoliowise_combined_pnl_table,new table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+5 Static mappings,combined_report_mapping_table,new table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+5 Static mappings,reports_product_order_table,new table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+5 Static mappings,reports_productgroup_order_table,new table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+5 Static mappings,reports_portfoliogroup_order_table,new table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+5 Static mappings,client_unit_mapping,new table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+6 Cotton & RBR position,cotton_position_report_store_table,new table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+6 Cotton & RBR position,position_report_view,no PG table,no legacy table,position_report_view
+6 Cotton & RBR position,fn_cotton_netted_lots,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+6 Cotton & RBR position,rbr_position_report_store_table,new table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+6 Cotton & RBR position,rbr_position_report_view,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+6 Cotton & RBR position,fn_rbr_netted_lots,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+7 Grains & client,helper_counterparty_report_view,no PG table,no legacy table,helper_counterparty_report_view
+8 Risk office RMO-ORS,ors_trade_query_report_table,new table,no legacy table,ors_trade_query_report_table
+8 Risk office RMO-ORS,helper_risk_middle_office_reports,no PG table,no legacy table,helper_risk_middle_office_reports
+8 Risk office RMO-ORS,helper_risk_office_otc_report_table,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+8 Risk office RMO-ORS,helper_risk_office_otc_report_new,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+8 Risk office RMO-ORS,helper_risk_office_currency_report_table,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+8 Risk office RMO-ORS,sp_helper_risk_office_currency_report_input_data,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+8 Risk office RMO-ORS,sp_market_impact_pnl_report_input_data,no PG table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+8 Risk office RMO-ORS,active_product_wise_report_view,no PG table,no legacy table,active_product_wise_report_view
+9 VaR,var_dynamic_report,new table,no legacy table,var_dynamic_report
+9 VaR,helper_var_mult_factor_view,no PG table,no legacy table,helper_var_mult_factor_view
+9 VaR,helper_var_accounting_report,no PG table,no legacy table,helper_var_accounting_report
+9 VaR,helper_get_underlying_id_for_var,no PG table,no legacy table,helper_get_underlying_id_for_var
+9 VaR,helper_get_underlying_id_for_options,no PG table,no legacy table,helper_get_underlying_id_for_options
+10 FF & accounting,ff_portfolio_report_table,new table,no legacy table,ff_portfolio_report_table
+10 FF & accounting,ff_portolio_contractwise_store_table,new table,no legacy table,ff_portolio_contractwise_store_table
+10 FF & accounting,accounting_entries_table,new table,no legacy table,accounting_entries_table
+10 FF & accounting,accounting_entries_report_log_table,new table,no legacy table,"Not found in schema dump (new-only, or defined in MATLAB code)"
+10 FF & accounting,cash_entry_report_table,new table,no legacy table,cash_entry_report_table

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="backdate-04-cache-snapshot-state-cfs">
+  <!-- State of the date-driven cache and snapshot tables of CFS in both systems: rows, date range, distinct dates.
+       Use before the backdate (what will be overwritten) and after the refresh (did every cache move to the backdate).
+       Legacy tables are the _cfs copies; the legacy actual cache has no CFS copy. New: recon snapshots (published run only),
+       latest_active_lot, fx_nc_factor_cache, statement cache, sensitivity cache, settlement input cache.
+       Cache rows must sit on the valuation date; settle recon rows sit on value_date (settlement_date is the day before). Read only. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+  <sql id="legacy-dates" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT 'valuation_date_table (all BUs)' AS cache, COUNT(*) AS n_rows, MIN(value_date) AS min_date, MAX(value_date) AS max_date, COUNT(DISTINCT value_date) AS n_dates FROM dbsystemuat.valuation_date_table
+    UNION ALL SELECT 'vdate_sdate_table', COUNT(*), MIN(value_date), MAX(value_date), COUNT(DISTINCT value_date) FROM dbsystemuat.vdate_sdate_table
+    UNION ALL SELECT 'helper_settle_p_and_g_view_cache_table_cfs', COUNT(*), MIN(value_date), MAX(value_date), COUNT(DISTINCT value_date) FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+    UNION ALL SELECT 'helper_traders_p_and_g_view_cache_table_cfs', COUNT(*), MIN(value_date), MAX(value_date), COUNT(DISTINCT value_date) FROM dbsystemuat.helper_traders_p_and_g_view_cache_table_cfs
+    UNION ALL SELECT 'helper_client_statement_report_view_cache_table_cfs', COUNT(*), MIN(value_date), MAX(value_date), COUNT(DISTINCT value_date) FROM dbsystemuat.helper_client_statement_report_view_cache_table_cfs
+    UNION ALL SELECT 'helper_sensitivity_report_view_cache_table_cfs', COUNT(*), MIN(value_date), MAX(value_date), COUNT(DISTINCT value_date) FROM dbsystemuat.helper_sensitivity_report_view_cache_table_cfs
+    UNION ALL SELECT 'fx_nc_factor_table_cfs (no date column)', COUNT(*), NULL, NULL, NULL FROM dbsystemuat.fx_nc_factor_table_cfs
+  ]]></sql>
+  <sql id="legacy-valuation-rows" db="mysql-oprdb02" timeout="60" export="full"><![CDATA[
+    SELECT * FROM dbsystemuat.valuation_date_table
+  ]]></sql>
+  <sql id="new-dates" db="target" timeout="600" export="full"><![CDATA[
+    SELECT 'valuation_date_table' AS cache, count(*) AS n_rows, min(value_date) AS min_date, max(value_date) AS max_date, count(DISTINCT value_date) AS n_dates
+      FROM opera.valuation_date_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL SELECT 'recon_settle_snapshot (published run)', count(*), min(s.value_date), max(s.value_date), count(DISTINCT s.value_date)
+      FROM opera.recon_settle_snapshot s JOIN opera.recon_snapshot_pointer p ON p.tenant_id = s.tenant_id AND p.business_unit = s.business_unit AND p.view_type = 'SETTLE_PRICING' AND p.published_run_id = s.run_id
+      WHERE s.tenant_id = :tenant AND s.business_unit = 'CFS'
+    UNION ALL SELECT 'recon_traders_snapshot (published run)', count(*), min(s.value_date), max(s.value_date), count(DISTINCT s.value_date)
+      FROM opera.recon_traders_snapshot s JOIN opera.recon_snapshot_pointer p ON p.tenant_id = s.tenant_id AND p.business_unit = s.business_unit AND p.view_type = 'TRADERS_PRICING' AND p.published_run_id = s.run_id
+      WHERE s.tenant_id = :tenant AND s.business_unit = 'CFS'
+    UNION ALL SELECT 'recon_actual_snapshot (published run)', count(*), min(s.value_date), max(s.value_date), count(DISTINCT s.value_date)
+      FROM opera.recon_actual_snapshot s JOIN opera.recon_snapshot_pointer p ON p.tenant_id = s.tenant_id AND p.business_unit = s.business_unit AND p.view_type = 'SETTLE_ACTUAL_PRICING' AND p.published_run_id = s.run_id
+      WHERE s.tenant_id = :tenant AND s.business_unit = 'CFS'
+    UNION ALL SELECT 'latest_active_lot', count(*), min(value_date), max(value_date), count(DISTINCT value_date) FROM opera.latest_active_lot WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL SELECT 'fx_nc_factor_cache', count(*), min(value_date), max(value_date), count(DISTINCT value_date) FROM opera.fx_nc_factor_cache WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL SELECT 'helper_client_statement_report_view_cache_table', count(*), min(value_date), max(value_date), count(DISTINCT value_date) FROM opera.helper_client_statement_report_view_cache_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL SELECT 'helper_sensitivity_report_view_cache_table', count(*), min(value_date), max(value_date), count(DISTINCT value_date) FROM opera.helper_sensitivity_report_view_cache_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    UNION ALL SELECT 'input_security_settlement_value_cache_table', count(*), min(value_date), max(value_date), count(DISTINCT value_date) FROM opera.input_security_settlement_value_cache_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+  ]]></sql>
+  <sql id="new-pointer" db="target" timeout="60" export="full"><![CDATA[
+    SELECT view_type, settlement_date, published_run_id, published_at FROM opera.recon_snapshot_pointer
+    WHERE tenant_id = :tenant AND business_unit = 'CFS' ORDER BY view_type
+  ]]></sql>
+  <sql id="new-lal-drift" db="target" timeout="300" export="full"><![CDATA[
+    SELECT count(*) AS lal_rows_after_valuation_date
+    FROM opera.latest_active_lot l JOIN opera.valuation_date_table v ON v.tenant_id = l.tenant_id AND v.business_unit = l.business_unit
+    WHERE l.tenant_id = :tenant AND l.business_unit = 'CFS' AND l.value_date > v.value_date
+  ]]></sql>
+  <expect ref="legacy-dates" rows="&gt;=1" reason="legacy state must come back"/>
+  <expect ref="new-dates" rows="&gt;=1" reason="new state must come back"/>
+  <expect ref="new-lal-drift" rows="1" reason="signature check for latest_active_lot after a date change"/>
+</rules>

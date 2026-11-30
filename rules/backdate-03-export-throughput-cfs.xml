@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="backdate-03-export-throughput-cfs">
+  <!-- Export time probe. Full export of one large CFS table per side (the settle recon cache, the biggest table the user named).
+       The Rule timing table in SUMMARY.md gives seconds per query, so rows per second and MB per second follow from rows and the
+       size in rule 02. Estimated total export time = sum of rows over all tables / rows per second measured here.
+       Legacy cache holds one date only; new holds the published recon run of the BU. Read only. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+  <sql id="legacy-settle-cache" db="mysql-oprdb02" timeout="3600" fetchSize="10000" export="full"><![CDATA[
+    SELECT * FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+  ]]></sql>
+  <sql id="new-settle-snapshot" db="target" timeout="3600" fetchSize="10000" export="full"><![CDATA[
+    SELECT s.* FROM opera.recon_settle_snapshot s
+    JOIN opera.recon_snapshot_pointer p ON p.tenant_id = s.tenant_id AND p.business_unit = s.business_unit
+         AND p.view_type = 'SETTLE_PRICING' AND p.published_run_id = s.run_id
+    WHERE s.tenant_id = :tenant AND s.business_unit = 'CFS'
+  ]]></sql>
+  <expect ref="legacy-settle-cache" rows="&gt;=1" reason="legacy settle cache must have rows"/>
+  <expect ref="new-settle-snapshot" rows="&gt;=1" reason="published settle snapshot must have rows"/>
+</rules>
