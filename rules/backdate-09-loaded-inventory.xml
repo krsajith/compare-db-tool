@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="backdate-09-loaded-inventory">
+  <!-- Which tables are loaded in the legacy copy schema, with column counts and row estimates, next to the same table in opera.
+       Run first and after every load: the validation rules only cover tables that exist in both schemas, and this shows what is still missing
+       and whether column counts agree (a different count means a column was renamed or dropped by the loader). Read only. -->
+  <sql id="inventory" db="target" timeout="300" export="full"><![CDATA[
+    SELECT t.table_name,
+           (SELECT count(*) FROM information_schema.columns c WHERE c.table_schema = 'opera' AND c.table_name = t.table_name) AS opera_columns,
+           (SELECT count(*) FROM information_schema.columns c WHERE c.table_schema = 'temp_opera_refresh' AND c.table_name = t.table_name) AS loaded_columns,
+           (SELECT reltuples::bigint FROM pg_class r JOIN pg_namespace n ON n.oid = r.relnamespace WHERE n.nspname = 'temp_opera_refresh' AND r.relname = t.table_name) AS loaded_rows_estimate,
+           (SELECT pg_size_pretty(pg_total_relation_size(r.oid)) FROM pg_class r JOIN pg_namespace n ON n.oid = r.relnamespace WHERE n.nspname = 'temp_opera_refresh' AND r.relname = t.table_name) AS loaded_size,
+           (SELECT count(*) FROM pg_indexes i WHERE i.schemaname = 'temp_opera_refresh' AND i.tablename = t.table_name) AS loaded_indexes
+    FROM information_schema.tables t
+    WHERE t.table_schema = 'temp_opera_refresh' AND t.table_type = 'BASE TABLE'
+    ORDER BY t.table_name
+  ]]></sql>
+  <expect ref="inventory" rows="&gt;=1" reason="the loaded schema must contain tables"/>
+  <compress id="bundle" file="backdate-09-loaded-inventory.zip"><include ref="inventory"/></compress>
+</rules>

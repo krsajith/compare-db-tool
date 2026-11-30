@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="backdate-11-validate-medium-cfs">
+  <!-- Backdate validation, CFS, medium tables (8): opera (new) against the loaded legacy copy in schema temp_opera_refresh, inside one PostgreSQL database (engine db).
+       Run with the target environment flag set to the database that holds both schemas. Read only. Only counts and samples leave the database.
+       Per table: each row becomes one text (numbers rounded to 4 decimals, NULL as a tilde, trade_id without a CFS suffix, audit columns left out),
+       keyed by md5 of that text plus a duplicate counter. Tables with a value_date column are limited to the parameter valueDate on both sides; others compare all rows.
+       Session settings (memory, timeouts) are global: use backdate-validate.ps1, which passes them. Per query timeout: 3600 seconds.
+       Tables of this class: underlying_settle_value_table, security_settlement_value_table, cloned_underlying_settle_value_table, cloned_underlying_actual_value_table, calculated_settle_vol_table, calculated_traders_vol_table, cloned_security_info_table, security_info_table -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+    <param name="valueDate" type="date" value="2026-11-06"/>
+  </parameters>
+  <sql id="n_underlying_settle_value_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("underlying_id"::text, '~') || '|' || COALESCE("asset_class"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE(round("settle_value"::numeric, 4)::text, '~') || '|' || COALESCE(round("risk_free_rate"::numeric, 4)::text, '~') || '|' || COALESCE(round("div_yield"::numeric, 4)::text, '~') || '|' || COALESCE("settlement_date"::text, '~') AS r FROM opera."underlying_settle_value_table" WHERE tenant_id = :tenant AND value_date = :valueDate) a
+  ]]></sql>
+  <sql id="o_underlying_settle_value_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("underlying_id"::text, '~') || '|' || COALESCE("asset_class"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE(round("settle_value"::numeric, 4)::text, '~') || '|' || COALESCE(round("risk_free_rate"::numeric, 4)::text, '~') || '|' || COALESCE(round("div_yield"::numeric, 4)::text, '~') || '|' || COALESCE("settlement_date"::text, '~') AS r FROM temp_opera_refresh."underlying_settle_value_table" WHERE value_date = :valueDate) a
+  ]]></sql>
+  <compare id="c_underlying_settle_value_table" source="n_underlying_settle_value_table" target="o_underlying_settle_value_table" engine="db" export="sample">
+    <key columns="h,rn"/>
+  </compare>
+  <expect ref="c_underlying_settle_value_table" only-source="0" reason="underlying_settle_value_table: every new row (7 columns) exists in the legacy copy"/>
+  <expect ref="c_underlying_settle_value_table" only-target="0" reason="underlying_settle_value_table: every legacy row exists in new"/>
+  <expect ref="c_underlying_settle_value_table" different="0" reason="underlying_settle_value_table: matched rows are equal"/>
+  <sql id="n_security_settlement_value_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("security_id"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE(round("settle_price"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_delta_1"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_delta_2"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_gamma_11"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_gamma_12"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_gamma_21"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_gamma_22"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_vega_1"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_vega_2"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_theta"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_chi"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_curr_exp"::numeric, 4)::text, '~') AS r FROM opera."security_settlement_value_table" WHERE tenant_id = :tenant AND business_unit = :bu AND value_date = :valueDate) a
+  ]]></sql>
+  <sql id="o_security_settlement_value_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("security_id"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE(round("settle_price"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_delta_1"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_delta_2"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_gamma_11"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_gamma_12"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_gamma_21"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_gamma_22"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_vega_1"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_vega_2"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_theta"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_chi"::numeric, 4)::text, '~') || '|' || COALESCE(round("settle_curr_exp"::numeric, 4)::text, '~') AS r FROM temp_opera_refresh."security_settlement_value_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu)) AND value_date = :valueDate) a
+  ]]></sql>
+  <compare id="c_security_settlement_value_table" source="n_security_settlement_value_table" target="o_security_settlement_value_table" engine="db" export="sample">
+    <key columns="h,rn"/>
+  </compare>
+  <expect ref="c_security_settlement_value_table" only-source="0" reason="security_settlement_value_table: every new row (14 columns) exists in the legacy copy"/>
+  <expect ref="c_security_settlement_value_table" only-target="0" reason="security_settlement_value_table: every legacy row exists in new"/>
+  <expect ref="c_security_settlement_value_table" different="0" reason="security_settlement_value_table: matched rows are equal"/>
+  <sql id="n_cloned_underlying_settle_value_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("underlying_id"::text, '~') || '|' || COALESCE("asset_class"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE(round("settle_value"::numeric, 4)::text, '~') || '|' || COALESCE(round("risk_free_rate"::numeric, 4)::text, '~') || '|' || COALESCE(round("div_yield"::numeric, 4)::text, '~') || '|' || COALESCE("settlement_date"::text, '~') AS r FROM opera."cloned_underlying_settle_value_table" WHERE tenant_id = :tenant AND value_date = :valueDate) a
+  ]]></sql>
+  <sql id="o_cloned_underlying_settle_value_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("underlying_id"::text, '~') || '|' || COALESCE("asset_class"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE(round("settle_value"::numeric, 4)::text, '~') || '|' || COALESCE(round("risk_free_rate"::numeric, 4)::text, '~') || '|' || COALESCE(round("div_yield"::numeric, 4)::text, '~') || '|' || COALESCE("settlement_date"::text, '~') AS r FROM temp_opera_refresh."cloned_underlying_settle_value_table" WHERE value_date = :valueDate) a
+  ]]></sql>
+  <compare id="c_cloned_underlying_settle_value_table" source="n_cloned_underlying_settle_value_table" target="o_cloned_underlying_settle_value_table" engine="db" export="sample">
+    <key columns="h,rn"/>
+  </compare>
+  <expect ref="c_cloned_underlying_settle_value_table" only-source="0" reason="cloned_underlying_settle_value_table: every new row (7 columns) exists in the legacy copy"/>
+  <expect ref="c_cloned_underlying_settle_value_table" only-target="0" reason="cloned_underlying_settle_value_table: every legacy row exists in new"/>
+  <expect ref="c_cloned_underlying_settle_value_table" different="0" reason="cloned_underlying_settle_value_table: matched rows are equal"/>
+  <sql id="n_cloned_underlying_actual_value_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("underlying_id"::text, '~') || '|' || COALESCE("asset_class"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE(round("settle_value"::numeric, 4)::text, '~') || '|' || COALESCE(round("risk_free_rate"::numeric, 4)::text, '~') || '|' || COALESCE(round("div_yield"::numeric, 4)::text, '~') || '|' || COALESCE("settlement_date"::text, '~') AS r FROM opera."cloned_underlying_actual_value_table" WHERE tenant_id = :tenant AND value_date = :valueDate) a
+  ]]></sql>
+  <sql id="o_cloned_underlying_actual_value_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("underlying_id"::text, '~') || '|' || COALESCE("asset_class"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE(round("settle_value"::numeric, 4)::text, '~') || '|' || COALESCE(round("risk_free_rate"::numeric, 4)::text, '~') || '|' || COALESCE(round("div_yield"::numeric, 4)::text, '~') || '|' || COALESCE("settlement_date"::text, '~') AS r FROM temp_opera_refresh."cloned_underlying_actual_value_table" WHERE value_date = :valueDate) a
+  ]]></sql>
+  <compare id="c_cloned_underlying_actual_value_table" source="n_cloned_underlying_actual_value_table" target="o_cloned_underlying_actual_value_table" engine="db" export="sample">
+    <key columns="h,rn"/>
+  </compare>
+  <expect ref="c_cloned_underlying_actual_value_table" only-source="0" reason="cloned_underlying_actual_value_table: every new row (7 columns) exists in the legacy copy"/>
+  <expect ref="c_cloned_underlying_actual_value_table" only-target="0" reason="cloned_underlying_actual_value_table: every legacy row exists in new"/>
+  <expect ref="c_cloned_underlying_actual_value_table" different="0" reason="cloned_underlying_actual_value_table: matched rows are equal"/>
+  <sql id="n_calculated_settle_vol_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("security_id"::text, '~') || '|' || COALESCE(round("p1_vol"::numeric, 4)::text, '~') || '|' || COALESCE(round("p2_vol"::numeric, 4)::text, '~') AS r FROM opera."calculated_settle_vol_table" WHERE tenant_id = :tenant AND business_unit = :bu) a
+  ]]></sql>
+  <sql id="o_calculated_settle_vol_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("security_id"::text, '~') || '|' || COALESCE(round("p1_vol"::numeric, 4)::text, '~') || '|' || COALESCE(round("p2_vol"::numeric, 4)::text, '~') AS r FROM temp_opera_refresh."calculated_settle_vol_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu))) a
+  ]]></sql>
+  <compare id="c_calculated_settle_vol_table" source="n_calculated_settle_vol_table" target="o_calculated_settle_vol_table" engine="db" export="sample">
+    <key columns="h,rn"/>
+  </compare>
+  <expect ref="c_calculated_settle_vol_table" only-source="0" reason="calculated_settle_vol_table: every new row (3 columns) exists in the legacy copy"/>
+  <expect ref="c_calculated_settle_vol_table" only-target="0" reason="calculated_settle_vol_table: every legacy row exists in new"/>
+  <expect ref="c_calculated_settle_vol_table" different="0" reason="calculated_settle_vol_table: matched rows are equal"/>
+  <sql id="n_calculated_traders_vol_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("subportfolio"::text, '~') || '|' || COALESCE("security_id"::text, '~') || '|' || COALESCE(round("p1_vol"::numeric, 4)::text, '~') || '|' || COALESCE(round("p2_vol"::numeric, 4)::text, '~') AS r FROM opera."calculated_traders_vol_table" WHERE tenant_id = :tenant AND business_unit = :bu) a
+  ]]></sql>
+  <sql id="o_calculated_traders_vol_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("subportfolio"::text, '~') || '|' || COALESCE("security_id"::text, '~') || '|' || COALESCE(round("p1_vol"::numeric, 4)::text, '~') || '|' || COALESCE(round("p2_vol"::numeric, 4)::text, '~') AS r FROM temp_opera_refresh."calculated_traders_vol_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu))) a
+  ]]></sql>
+  <compare id="c_calculated_traders_vol_table" source="n_calculated_traders_vol_table" target="o_calculated_traders_vol_table" engine="db" export="sample">
+    <key columns="h,rn"/>
+  </compare>
+  <expect ref="c_calculated_traders_vol_table" only-source="0" reason="calculated_traders_vol_table: every new row (4 columns) exists in the legacy copy"/>
+  <expect ref="c_calculated_traders_vol_table" only-target="0" reason="calculated_traders_vol_table: every legacy row exists in new"/>
+  <expect ref="c_calculated_traders_vol_table" different="0" reason="calculated_traders_vol_table: matched rows are equal"/>
+  <sql id="n_cloned_security_info_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("security_id"::text, '~') || '|' || COALESCE("derivative_type"::text, '~') || '|' || COALESCE("product_code"::text, '~') || '|' || COALESCE("underlying1_id"::text, '~') || '|' || COALESCE("underlying2_id"::text, '~') || '|' || COALESCE("vol1_id"::text, '~') || '|' || COALESCE("vol2_id"::text, '~') || '|' || COALESCE(round("strike"::numeric, 4)::text, '~') || '|' || COALESCE(round("strike1"::numeric, 4)::text, '~') || '|' || COALESCE(round("strike2"::numeric, 4)::text, '~') || '|' || COALESCE("maturity_date"::text, '~') || '|' || COALESCE("settlement_type"::text, '~') || '|' || COALESCE("settlement_source"::text, '~') || '|' || COALESCE("quanto_type"::text, '~') || '|' || COALESCE("currency"::text, '~') || '|' || COALESCE("barrier_type"::text, '~') || '|' || COALESCE("barrier_obs_type"::text, '~') || '|' || COALESCE(round("barrier1_level"::numeric, 4)::text, '~') || '|' || COALESCE("barrier1_obs_startdate"::text, '~') || '|' || COALESCE("barrier1_obs_enddate"::text, '~') || '|' || COALESCE(round("barrier1_rebate"::numeric, 4)::text, '~') || '|' || COALESCE(round("barrier2_level"::numeric, 4)::text, '~') || '|' || COALESCE("barrier2_obs_startdate"::text, '~') || '|' || COALESCE("barrier2_obs_enddate"::text, '~') || '|' || COALESCE(round("barrier2_rebate"::numeric, 4)::text, '~') || '|' || COALESCE("averaging_frequency"::text, '~') || '|' || COALESCE("averaging_startdate"::text, '~') || '|' || COALESCE("averaging_enddate"::text, '~') || '|' || COALESCE("accumulation_frequency"::text, '~') || '|' || COALESCE("accumulation_startdate"::text, '~') || '|' || COALESCE("accumulation_enddate"::text, '~') || '|' || COALESCE("contract_month"::text, '~') || '|' || COALESCE("status"::text, '~') AS r FROM opera."cloned_security_info_table" WHERE tenant_id = :tenant AND business_unit = :bu) a
+  ]]></sql>
+  <sql id="o_cloned_security_info_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("security_id"::text, '~') || '|' || COALESCE("derivative_type"::text, '~') || '|' || COALESCE("product_code"::text, '~') || '|' || COALESCE("underlying1_id"::text, '~') || '|' || COALESCE("underlying2_id"::text, '~') || '|' || COALESCE("vol1_id"::text, '~') || '|' || COALESCE("vol2_id"::text, '~') || '|' || COALESCE(round("strike"::numeric, 4)::text, '~') || '|' || COALESCE(round("strike1"::numeric, 4)::text, '~') || '|' || COALESCE(round("strike2"::numeric, 4)::text, '~') || '|' || COALESCE("maturity_date"::text, '~') || '|' || COALESCE("settlement_type"::text, '~') || '|' || COALESCE("settlement_source"::text, '~') || '|' || COALESCE("quanto_type"::text, '~') || '|' || COALESCE("currency"::text, '~') || '|' || COALESCE("barrier_type"::text, '~') || '|' || COALESCE("barrier_obs_type"::text, '~') || '|' || COALESCE(round("barrier1_level"::numeric, 4)::text, '~') || '|' || COALESCE("barrier1_obs_startdate"::text, '~') || '|' || COALESCE("barrier1_obs_enddate"::text, '~') || '|' || COALESCE(round("barrier1_rebate"::numeric, 4)::text, '~') || '|' || COALESCE(round("barrier2_level"::numeric, 4)::text, '~') || '|' || COALESCE("barrier2_obs_startdate"::text, '~') || '|' || COALESCE("barrier2_obs_enddate"::text, '~') || '|' || COALESCE(round("barrier2_rebate"::numeric, 4)::text, '~') || '|' || COALESCE("averaging_frequency"::text, '~') || '|' || COALESCE("averaging_startdate"::text, '~') || '|' || COALESCE("averaging_enddate"::text, '~') || '|' || COALESCE("accumulation_frequency"::text, '~') || '|' || COALESCE("accumulation_startdate"::text, '~') || '|' || COALESCE("accumulation_enddate"::text, '~') || '|' || COALESCE("contract_month"::text, '~') || '|' || COALESCE("status"::text, '~') AS r FROM temp_opera_refresh."cloned_security_info_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu))) a
+  ]]></sql>
+  <compare id="c_cloned_security_info_table" source="n_cloned_security_info_table" target="o_cloned_security_info_table" engine="db" export="sample">
+    <key columns="h,rn"/>
+  </compare>
+  <expect ref="c_cloned_security_info_table" only-source="0" reason="cloned_security_info_table: every new row (33 columns) exists in the legacy copy"/>
+  <expect ref="c_cloned_security_info_table" only-target="0" reason="cloned_security_info_table: every legacy row exists in new"/>
+  <expect ref="c_cloned_security_info_table" different="0" reason="cloned_security_info_table: matched rows are equal"/>
+  <sql id="n_security_info_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("security_id"::text, '~') || '|' || COALESCE("derivative_type"::text, '~') || '|' || COALESCE("product_code"::text, '~') || '|' || COALESCE("underlying1_id"::text, '~') || '|' || COALESCE("underlying2_id"::text, '~') || '|' || COALESCE("vol1_id"::text, '~') || '|' || COALESCE("vol2_id"::text, '~') || '|' || COALESCE(round("strike"::numeric, 4)::text, '~') || '|' || COALESCE(round("strike1"::numeric, 4)::text, '~') || '|' || COALESCE(round("strike2"::numeric, 4)::text, '~') || '|' || COALESCE("maturity_date"::text, '~') || '|' || COALESCE("settlement_type"::text, '~') || '|' || COALESCE("settlement_source"::text, '~') || '|' || COALESCE("quanto_type"::text, '~') || '|' || COALESCE("currency"::text, '~') || '|' || COALESCE("barrier_type"::text, '~') || '|' || COALESCE("barrier_obs_type"::text, '~') || '|' || COALESCE(round("barrier1_level"::numeric, 4)::text, '~') || '|' || COALESCE("barrier1_obs_startdate"::text, '~') || '|' || COALESCE("barrier1_obs_enddate"::text, '~') || '|' || COALESCE(round("barrier1_rebate"::numeric, 4)::text, '~') || '|' || COALESCE(round("barrier2_level"::numeric, 4)::text, '~') || '|' || COALESCE("barrier2_obs_startdate"::text, '~') || '|' || COALESCE("barrier2_obs_enddate"::text, '~') || '|' || COALESCE(round("barrier2_rebate"::numeric, 4)::text, '~') || '|' || COALESCE("averaging_frequency"::text, '~') || '|' || COALESCE("averaging_startdate"::text, '~') || '|' || COALESCE("averaging_enddate"::text, '~') || '|' || COALESCE("accumulation_frequency"::text, '~') || '|' || COALESCE("accumulation_startdate"::text, '~') || '|' || COALESCE("accumulation_enddate"::text, '~') || '|' || COALESCE("contract_month"::text, '~') || '|' || COALESCE("status"::text, '~') AS r FROM opera."security_info_table" WHERE tenant_id = :tenant AND business_unit = :bu) a
+  ]]></sql>
+  <sql id="o_security_info_table" db="target" timeout="3600"><![CDATA[
+    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    FROM (SELECT COALESCE("security_id"::text, '~') || '|' || COALESCE("derivative_type"::text, '~') || '|' || COALESCE("product_code"::text, '~') || '|' || COALESCE("underlying1_id"::text, '~') || '|' || COALESCE("underlying2_id"::text, '~') || '|' || COALESCE("vol1_id"::text, '~') || '|' || COALESCE("vol2_id"::text, '~') || '|' || COALESCE(round("strike"::numeric, 4)::text, '~') || '|' || COALESCE(round("strike1"::numeric, 4)::text, '~') || '|' || COALESCE(round("strike2"::numeric, 4)::text, '~') || '|' || COALESCE("maturity_date"::text, '~') || '|' || COALESCE("settlement_type"::text, '~') || '|' || COALESCE("settlement_source"::text, '~') || '|' || COALESCE("quanto_type"::text, '~') || '|' || COALESCE("currency"::text, '~') || '|' || COALESCE("barrier_type"::text, '~') || '|' || COALESCE("barrier_obs_type"::text, '~') || '|' || COALESCE(round("barrier1_level"::numeric, 4)::text, '~') || '|' || COALESCE("barrier1_obs_startdate"::text, '~') || '|' || COALESCE("barrier1_obs_enddate"::text, '~') || '|' || COALESCE(round("barrier1_rebate"::numeric, 4)::text, '~') || '|' || COALESCE(round("barrier2_level"::numeric, 4)::text, '~') || '|' || COALESCE("barrier2_obs_startdate"::text, '~') || '|' || COALESCE("barrier2_obs_enddate"::text, '~') || '|' || COALESCE(round("barrier2_rebate"::numeric, 4)::text, '~') || '|' || COALESCE("averaging_frequency"::text, '~') || '|' || COALESCE("averaging_startdate"::text, '~') || '|' || COALESCE("averaging_enddate"::text, '~') || '|' || COALESCE("accumulation_frequency"::text, '~') || '|' || COALESCE("accumulation_startdate"::text, '~') || '|' || COALESCE("accumulation_enddate"::text, '~') || '|' || COALESCE("contract_month"::text, '~') || '|' || COALESCE("status"::text, '~') AS r FROM temp_opera_refresh."security_info_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu))) a
+  ]]></sql>
+  <compare id="c_security_info_table" source="n_security_info_table" target="o_security_info_table" engine="db" export="sample">
+    <key columns="h,rn"/>
+  </compare>
+  <expect ref="c_security_info_table" only-source="0" reason="security_info_table: every new row (33 columns) exists in the legacy copy"/>
+  <expect ref="c_security_info_table" only-target="0" reason="security_info_table: every legacy row exists in new"/>
+  <expect ref="c_security_info_table" different="0" reason="security_info_table: matched rows are equal"/>
+  <compress id="bundle" file="backdate-11-validate-medium-cfs.zip"><include ref="c_underlying_settle_value_table"/><include ref="c_security_settlement_value_table"/><include ref="c_cloned_underlying_settle_value_table"/><include ref="c_cloned_underlying_actual_value_table"/><include ref="c_calculated_settle_vol_table"/><include ref="c_calculated_traders_vol_table"/><include ref="c_cloned_security_info_table"/><include ref="c_security_info_table"/></compress>
+</rules>

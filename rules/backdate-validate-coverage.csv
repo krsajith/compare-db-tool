@@ -1,0 +1,58 @@
+new_table,reason
+latest_active_lot,not loaded in temp_opera_refresh yet
+fx_nc_factor_cache,no legacy table of that name
+eod_realised_premium_table,"excluded: history or run log, not date driven"
+futures_last_actual_price_table,no legacy table of that name
+calculated_last_actual_vol_table,not loaded in temp_opera_refresh yet
+curr_mult_table,not loaded in temp_opera_refresh yet
+helper_netting_log_table,"excluded: history or run log, not date driven"
+cancel_netting_log_table,"excluded: history or run log, not date driven"
+netted_trades_rbrchn_table,no legacy table of that name
+financial_year_table,not loaded in temp_opera_refresh yet
+subportfolio_fy_opening_balance_table,not loaded in temp_opera_refresh yet
+subportfolio_fy_opening_balance_actual_table,not loaded in temp_opera_refresh yet
+subportfolio_fy_monthwise_opening_balance_table,not loaded in temp_opera_refresh yet
+portfoliowise_openbalance_table,no legacy table of that name
+portfoliowise_combined_pnl_table,no legacy table of that name
+product_master_table,not loaded in temp_opera_refresh yet
+cloned_product_master_table,not loaded in temp_opera_refresh yet
+subportfolio_product_mapping_table,not loaded in temp_opera_refresh yet
+tr_report_subportfolio_mapping_table,not loaded in temp_opera_refresh yet
+derivative_type_call_put_id_mapping_table,not loaded in temp_opera_refresh yet
+dbtodw_mapping,not loaded in temp_opera_refresh yet
+combined_report_mapping_table,no legacy table of that name
+reports_product_order_table,no legacy table of that name
+reports_productgroup_order_table,no legacy table of that name
+reports_portfoliogroup_order_table,no legacy table of that name
+var_product_code_mapping_table,not loaded in temp_opera_refresh yet
+client_unit_mapping,no legacy table of that name
+broker_currency_mapping_table,not loaded in temp_opera_refresh yet
+cotton_position_report_store_table,no legacy table of that name
+rbr_position_report_store_table,no legacy table of that name
+rubber_report_log_table,not loaded in temp_opera_refresh yet
+grains_report_store_table,not loaded in temp_opera_refresh yet
+query_grasa_rrr_table,not loaded in temp_opera_refresh yet
+client_master_data,not loaded in temp_opera_refresh yet
+client_dripping_table,not loaded in temp_opera_refresh yet
+client_statement_booking_order_information_table,not loaded in temp_opera_refresh yet
+helper_client_statement_report_view_cache_table,not loaded in temp_opera_refresh yet
+rmo_future_report_table,not loaded in temp_opera_refresh yet
+rmo_option_report_table,not loaded in temp_opera_refresh yet
+rmo_trade_query_report_table,not loaded in temp_opera_refresh yet
+ors_trade_query_report_table,not loaded in temp_opera_refresh yet
+var_report_table,not loaded in temp_opera_refresh yet
+var_accounting_table,not loaded in temp_opera_refresh yet
+var_dynamic_report,not loaded in temp_opera_refresh yet
+var_price_vol_table,not loaded in temp_opera_refresh yet
+var_aggregation_level_table,not loaded in temp_opera_refresh yet
+option_cont_series_table,not loaded in temp_opera_refresh yet
+future_cont_series_table,not loaded in temp_opera_refresh yet
+ff_portfolio_report_table,not loaded in temp_opera_refresh yet
+ff_portolio_contractwise_store_table,not loaded in temp_opera_refresh yet
+accounting_report_store_table,not loaded in temp_opera_refresh yet
+accounting_entries_table,not loaded in temp_opera_refresh yet
+accounting_entries_report_log_table,no legacy table of that name
+cash_entry_report_table,not loaded in temp_opera_refresh yet
+broker_deal_ticket_table,not loaded in temp_opera_refresh yet
+broker_deal_upload_status_table,not loaded in temp_opera_refresh yet
+broker_recon_report_table,not loaded in temp_opera_refresh yet
