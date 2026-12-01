@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="backdate-32-recon-settle-why-cfs">
+  <!-- Where do the real recon settle differences sit? For p1_vol, premium_paid, settle_price, market_value, barrier1_hit and fixing_date: the trades that differ,
+       grouped by derivative_type and deal_status, how many have a legacy zero or NULL, how many a new zero or NULL, the largest absolute difference and one example trade.
+       Matched by trade_id inside PostgreSQL (new published run against the loaded legacy settle cache, temp_opera_refresh). Numbers rounded to 4 decimals. Read only. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+    <param name="valueDate" type="date" value="2026-11-06"/>
+  </parameters>
+  <sql id="why" db="target" timeout="10800" export="full"><![CDATA[
+    WITH n AS (
+      SELECT * FROM opera."recon_settle_snapshot" WHERE tenant_id = :tenant AND business_unit = :bu AND value_date = :valueDate
+        AND run_id = (SELECT p.published_run_id FROM opera.recon_snapshot_pointer p WHERE p.tenant_id = :tenant AND p.business_unit = :bu AND p.view_type = 'SETTLE_PRICING')
+    ), o AS (
+      SELECT * FROM temp_opera_refresh."helper_settle_p_and_g_view_cache_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu)) AND value_date = :valueDate
+    ), j AS (
+      SELECT n.trade_id, n.derivative_type, n.deal_status,
+        n.p1_vol AS n_p1_vol, o.p1_vol AS o_p1_vol,
+        n.premium_paid AS n_premium_paid, o.premium_paid AS o_premium_paid,
+        n.settle_price AS n_settle_price, o.settle_price AS o_settle_price,
+        n.market_value AS n_market_value, o.market_value AS o_market_value,
+        n.barrier1_hit AS n_barrier1_hit, o.barrier1_hit AS o_barrier1_hit,
+        n.fixing_date AS n_fixing_date, o.fixing_date AS o_fixing_date
+      FROM n JOIN o ON regexp_replace(n.trade_id, '-cfs$', '', 'i') = regexp_replace(o.trade_id, '-cfs$', '', 'i')
+    )
+    SELECT 'p1_vol' AS col, j.derivative_type, j.deal_status, count(*) AS differing_trades, count(*) FILTER (WHERE j.o_p1_vol IS NULL OR j.o_p1_vol = 0) AS legacy_zero_or_null, count(*) FILTER (WHERE j.n_p1_vol IS NULL OR j.n_p1_vol = 0) AS new_zero_or_null, max(abs(round(j.n_p1_vol::numeric,4) - coalesce(round(j.o_p1_vol::numeric,4),0))) AS max_abs_diff, min(j.trade_id) AS example_trade
+      FROM j WHERE round(j.n_p1_vol::numeric,4) IS DISTINCT FROM round(j.o_p1_vol::numeric,4) GROUP BY j.derivative_type, j.deal_status
+    UNION ALL
+    SELECT 'premium_paid' AS col, j.derivative_type, j.deal_status, count(*) AS differing_trades, count(*) FILTER (WHERE j.o_premium_paid IS NULL OR j.o_premium_paid = 0) AS legacy_zero_or_null, count(*) FILTER (WHERE j.n_premium_paid IS NULL OR j.n_premium_paid = 0) AS new_zero_or_null, max(abs(round(j.n_premium_paid::numeric,4) - coalesce(round(j.o_premium_paid::numeric,4),0))) AS max_abs_diff, min(j.trade_id) AS example_trade
+      FROM j WHERE round(j.n_premium_paid::numeric,4) IS DISTINCT FROM round(j.o_premium_paid::numeric,4) GROUP BY j.derivative_type, j.deal_status
+    UNION ALL
+    SELECT 'settle_price' AS col, j.derivative_type, j.deal_status, count(*) AS differing_trades, count(*) FILTER (WHERE j.o_settle_price IS NULL OR j.o_settle_price = 0) AS legacy_zero_or_null, count(*) FILTER (WHERE j.n_settle_price IS NULL OR j.n_settle_price = 0) AS new_zero_or_null, max(abs(round(j.n_settle_price::numeric,4) - coalesce(round(j.o_settle_price::numeric,4),0))) AS max_abs_diff, min(j.trade_id) AS example_trade
+      FROM j WHERE round(j.n_settle_price::numeric,4) IS DISTINCT FROM round(j.o_settle_price::numeric,4) GROUP BY j.derivative_type, j.deal_status
+    UNION ALL
+    SELECT 'market_value' AS col, j.derivative_type, j.deal_status, count(*) AS differing_trades, count(*) FILTER (WHERE j.o_market_value IS NULL OR j.o_market_value = 0) AS legacy_zero_or_null, count(*) FILTER (WHERE j.n_market_value IS NULL OR j.n_market_value = 0) AS new_zero_or_null, max(abs(round(j.n_market_value::numeric,4) - coalesce(round(j.o_market_value::numeric,4),0))) AS max_abs_diff, min(j.trade_id) AS example_trade
+      FROM j WHERE round(j.n_market_value::numeric,4) IS DISTINCT FROM round(j.o_market_value::numeric,4) GROUP BY j.derivative_type, j.deal_status
+    UNION ALL
+    SELECT 'barrier1_hit' AS col, j.derivative_type, j.deal_status, count(*) AS differing_trades, count(*) FILTER (WHERE j.o_barrier1_hit IS NULL) AS legacy_zero_or_null, count(*) FILTER (WHERE j.n_barrier1_hit IS NULL) AS new_zero_or_null, NULL::numeric AS max_abs_diff, min(j.trade_id) AS example_trade
+      FROM j WHERE j.n_barrier1_hit IS DISTINCT FROM j.o_barrier1_hit GROUP BY j.derivative_type, j.deal_status
+    UNION ALL
+    SELECT 'fixing_date' AS col, j.derivative_type, j.deal_status, count(*) AS differing_trades, count(*) FILTER (WHERE j.o_fixing_date IS NULL) AS legacy_zero_or_null, count(*) FILTER (WHERE j.n_fixing_date IS NULL) AS new_zero_or_null, NULL::numeric AS max_abs_diff, min(j.trade_id) AS example_trade
+      FROM j WHERE j.n_fixing_date IS DISTINCT FROM j.o_fixing_date GROUP BY j.derivative_type, j.deal_status
+    ORDER BY 1, 4 DESC
+  ]]></sql>
+  <expect ref="why" rows="&gt;=0" reason="breakdown rows, none if nothing differs"/>
+  <compress id="bundle" file="backdate-32-recon-settle-why-cfs.zip"><include ref="why"/></compress>
+</rules>
