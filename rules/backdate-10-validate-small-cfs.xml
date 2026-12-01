@@ -12,11 +12,11 @@
     <param name="valueDate" type="date" value="2026-11-06"/>
   </parameters>
   <sql id="n_valuation_date_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("date_id"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE("settlement_date"::text, '~') AS r FROM opera."valuation_date_table" WHERE tenant_id = :tenant AND business_unit = :bu AND value_date = :valueDate) a
   ]]></sql>
   <sql id="o_valuation_date_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("date_id"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE("settlement_date"::text, '~') AS r FROM temp_opera_refresh."valuation_date_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu)) AND value_date = :valueDate) a
   ]]></sql>
   <compare id="c_valuation_date_table" source="n_valuation_date_table" target="o_valuation_date_table" engine="db" export="sample">
@@ -26,11 +26,11 @@
   <expect ref="c_valuation_date_table" only-target="0" reason="valuation_date_table: every legacy row exists in new"/>
   <expect ref="c_valuation_date_table" different="0" reason="valuation_date_table: matched rows are equal"/>
   <sql id="n_vdate_sdate_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("value_date"::text, '~') || '|' || COALESCE("settlement_date"::text, '~') AS r FROM opera."vdate_sdate_table" WHERE tenant_id = :tenant AND value_date = :valueDate) a
   ]]></sql>
   <sql id="o_vdate_sdate_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("value_date"::text, '~') || '|' || COALESCE("settlement_date"::text, '~') AS r FROM temp_opera_refresh."vdate_sdate_table" WHERE value_date = :valueDate) a
   ]]></sql>
   <compare id="c_vdate_sdate_table" source="n_vdate_sdate_table" target="o_vdate_sdate_table" engine="db" export="sample">
@@ -40,11 +40,11 @@
   <expect ref="c_vdate_sdate_table" only-target="0" reason="vdate_sdate_table: every legacy row exists in new"/>
   <expect ref="c_vdate_sdate_table" different="0" reason="vdate_sdate_table: matched rows are equal"/>
   <sql id="n_futures_price_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("asset_class"::text, '~') || '|' || COALESCE("underlying_id"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE(round("last_price"::numeric, 4)::text, '~') AS r FROM opera."futures_price_table" WHERE tenant_id = :tenant AND value_date = :valueDate) a
   ]]></sql>
   <sql id="o_futures_price_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("asset_class"::text, '~') || '|' || COALESCE("underlying_id"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE(round("last_price"::numeric, 4)::text, '~') AS r FROM temp_opera_refresh."futures_price_table" WHERE value_date = :valueDate) a
   ]]></sql>
   <compare id="c_futures_price_table" source="n_futures_price_table" target="o_futures_price_table" engine="db" export="sample">
@@ -54,11 +54,11 @@
   <expect ref="c_futures_price_table" only-target="0" reason="futures_price_table: every legacy row exists in new"/>
   <expect ref="c_futures_price_table" different="0" reason="futures_price_table: matched rows are equal"/>
   <sql id="n_cloned_underlying_list_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("asset_class"::text, '~') || '|' || COALESCE("underlying_id"::text, '~') || '|' || COALESCE("invenio_product_code"::text, '~') AS r FROM opera."cloned_underlying_list_table" WHERE tenant_id = :tenant) a
   ]]></sql>
   <sql id="o_cloned_underlying_list_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("asset_class"::text, '~') || '|' || COALESCE("underlying_id"::text, '~') || '|' || COALESCE("invenio_product_code"::text, '~') AS r FROM temp_opera_refresh."cloned_underlying_list_table") a
   ]]></sql>
   <compare id="c_cloned_underlying_list_table" source="n_cloned_underlying_list_table" target="o_cloned_underlying_list_table" engine="db" export="sample">
@@ -68,11 +68,11 @@
   <expect ref="c_cloned_underlying_list_table" only-target="0" reason="cloned_underlying_list_table: every legacy row exists in new"/>
   <expect ref="c_cloned_underlying_list_table" different="0" reason="cloned_underlying_list_table: matched rows are equal"/>
   <sql id="n_cloned_traders_vol_surf_float_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("value_date"::text, '~') || '|' || COALESCE("subportfolio"::text, '~') || '|' || COALESCE("option_id"::text, '~') || '|' || COALESCE(round("put_skew"::numeric, 4)::text, '~') || '|' || COALESCE(round("atm_vol"::numeric, 4)::text, '~') || '|' || COALESCE(round("call_skew"::numeric, 4)::text, '~') AS r FROM opera."cloned_traders_vol_surf_float_table" WHERE tenant_id = :tenant AND business_unit = :bu AND value_date = :valueDate) a
   ]]></sql>
   <sql id="o_cloned_traders_vol_surf_float_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("value_date"::text, '~') || '|' || COALESCE("subportfolio"::text, '~') || '|' || COALESCE("option_id"::text, '~') || '|' || COALESCE(round("put_skew"::numeric, 4)::text, '~') || '|' || COALESCE(round("atm_vol"::numeric, 4)::text, '~') || '|' || COALESCE(round("call_skew"::numeric, 4)::text, '~') AS r FROM temp_opera_refresh."cloned_traders_vol_surf_float_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu)) AND value_date = :valueDate) a
   ]]></sql>
   <compare id="c_cloned_traders_vol_surf_float_table" source="n_cloned_traders_vol_surf_float_table" target="o_cloned_traders_vol_surf_float_table" engine="db" export="sample">
@@ -82,11 +82,11 @@
   <expect ref="c_cloned_traders_vol_surf_float_table" only-target="0" reason="cloned_traders_vol_surf_float_table: every legacy row exists in new"/>
   <expect ref="c_cloned_traders_vol_surf_float_table" different="0" reason="cloned_traders_vol_surf_float_table: matched rows are equal"/>
   <sql id="n_fixing_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE(regexp_replace("trade_id"::text, '-cfs$', '', 'i'), '~') || '|' || COALESCE("fixing_date"::text, '~') || '|' || COALESCE(round("fixing_rate"::numeric, 4)::text, '~') || '|' || COALESCE("subportfolio"::text, '~') || '|' || COALESCE("counterparty"::text, '~') || '|' || COALESCE("contract_number"::text, '~') || '|' || COALESCE("instrument"::text, '~') || '|' || COALESCE("security_id"::text, '~') AS r FROM opera."fixing_table" WHERE tenant_id = :tenant AND business_unit = :bu) a
   ]]></sql>
   <sql id="o_fixing_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE(regexp_replace("trade_id"::text, '-cfs$', '', 'i'), '~') || '|' || COALESCE("fixing_date"::text, '~') || '|' || COALESCE(round("fixing_rate"::numeric, 4)::text, '~') || '|' || COALESCE("subportfolio"::text, '~') || '|' || COALESCE("counterparty"::text, '~') || '|' || COALESCE("contract_number"::text, '~') || '|' || COALESCE("instrument"::text, '~') || '|' || COALESCE("security_id"::text, '~') AS r FROM temp_opera_refresh."fixing_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu))) a
   ]]></sql>
   <compare id="c_fixing_table" source="n_fixing_table" target="o_fixing_table" engine="db" export="sample">
@@ -96,11 +96,11 @@
   <expect ref="c_fixing_table" only-target="0" reason="fixing_table: every legacy row exists in new"/>
   <expect ref="c_fixing_table" different="0" reason="fixing_table: matched rows are equal"/>
   <sql id="n_currency_spot_mapping_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("currency"::text, '~') || '|' || COALESCE("spot"::text, '~') || '|' || COALESCE("quantotype"::text, '~') AS r FROM opera."currency_spot_mapping_table" WHERE tenant_id = :tenant) a
   ]]></sql>
   <sql id="o_currency_spot_mapping_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("currency"::text, '~') || '|' || COALESCE("spot"::text, '~') || '|' || COALESCE("quantotype"::text, '~') AS r FROM temp_opera_refresh."currency_spot_mapping_table") a
   ]]></sql>
   <compare id="c_currency_spot_mapping_table" source="n_currency_spot_mapping_table" target="o_currency_spot_mapping_table" engine="db" export="sample">
@@ -110,11 +110,11 @@
   <expect ref="c_currency_spot_mapping_table" only-target="0" reason="currency_spot_mapping_table: every legacy row exists in new"/>
   <expect ref="c_currency_spot_mapping_table" different="0" reason="currency_spot_mapping_table: matched rows are equal"/>
   <sql id="n_product_busdays_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("product_code"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE("settle_date"::text, '~') || '|' || COALESCE("is_holiday"::text, '~') || '|' || COALESCE("business_day_name"::text, '~') || '|' || COALESCE("business_day_number"::text, '~') || '|' || COALESCE("status"::text, '~') AS r FROM opera."product_busdays_table" WHERE tenant_id = :tenant AND value_date = :valueDate) a
   ]]></sql>
   <sql id="o_product_busdays_table" db="target" timeout="900"><![CDATA[
-    SELECT md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, r
+    SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
     FROM (SELECT COALESCE("product_code"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE("settle_date"::text, '~') || '|' || COALESCE("is_holiday"::text, '~') || '|' || COALESCE("business_day_name"::text, '~') || '|' || COALESCE("business_day_number"::text, '~') || '|' || COALESCE("status"::text, '~') AS r FROM temp_opera_refresh."product_busdays_table" WHERE value_date = :valueDate) a
   ]]></sql>
   <compare id="c_product_busdays_table" source="n_product_busdays_table" target="o_product_busdays_table" engine="db" export="sample">

@@ -3,7 +3,7 @@
  Steps per rule: validate (offline), check (asks the database to prepare and EXPLAIN, reads nothing), run with export none.
  Memory and timeouts are passed as PostgreSQL session settings (global for the run), per query timeouts are in the rules.
  Example:  .\backdate-validate.ps1 -Env postgres-dev -ValueDate 2026-11-06 -Mode small
- Modes: inventory | small | medium | heavy | all      (run small first, heavy last and in a quiet window)
+ Modes: inventory | small | medium | heavy | drill | all      (run small first, heavy last and in a quiet window)
  Never passes allow-prod or apply. Exit code of the last failing step is returned.
 #>
 param(
@@ -11,7 +11,7 @@ param(
   [string]$ValueDate = '2026-11-06',
   [string]$Tenant = '227cd5f5-4498-4dba-bda9-05b8edc41113',
   [string]$Bu = 'CFS',
-  [ValidateSet('inventory','small','medium','heavy','all')][string]$Mode = 'small',
+  [ValidateSet('inventory','small','medium','heavy','drill','all')][string]$Mode = 'small',
   [string]$WorkMem = '512MB',            # per sort or hash step; raise to 1GB if SUMMARY shows temp files or slow sorts
   [string]$MaintenanceWorkMem = '2GB',   # index builds and ANALYZE (the prep script); harmless for the read only rules
   [switch]$SkipCheck
@@ -28,6 +28,7 @@ $rules = switch ($Mode) {
   'small'     { @('backdate-10-validate-small-cfs') }
   'medium'    { @('backdate-11-validate-medium-cfs') }
   'heavy'     { @('backdate-12-validate-heavy-cfs') }
+  'drill'     { @('backdate-20-drill-diffs-cfs') }
   'all'       { @('backdate-10-validate-small-cfs','backdate-11-validate-medium-cfs','backdate-12-validate-heavy-cfs') }
 }
 $worst = 0

@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="backdate-20-drill-diffs-cfs">
+  <!-- Which column differs? Key based compare of the tables the validation rules flagged, new (opera) against the loaded legacy copy (temp_opera_refresh).
+       Native columns (no text hash), so the tool reports changed columns and samples per key. Doubles are compared with an absolute tolerance of 0.0001.
+       Same scope as the validation rules: tenant, business unit CFS, value date where the table has one. A duplicate key means the key is wrong for that table. Read only. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+    <param name="valueDate" type="date" value="2026-11-06"/>
+  </parameters>
+  <sql id="n_product_busdays_table" db="target" timeout="3600"><![CDATA[
+    SELECT "product_code", "value_date", "settle_date", "is_holiday", "business_day_name", "business_day_number", "status" FROM opera."product_busdays_table" WHERE tenant_id = :tenant AND value_date = :valueDate
+  ]]></sql>
+  <sql id="o_product_busdays_table" db="target" timeout="3600"><![CDATA[
+    SELECT "product_code", "value_date", "settle_date", "is_holiday", "business_day_name", "business_day_number", "status" FROM temp_opera_refresh."product_busdays_table" WHERE value_date = :valueDate
+  ]]></sql>
+  <compare id="c_product_busdays_table" source="n_product_busdays_table" target="o_product_busdays_table" export="sample">
+    <key columns="product_code,value_date"/>
+  </compare>
+  <expect ref="c_product_busdays_table" only-source="0" reason="product_busdays_table: only-source"/>
+  <expect ref="c_product_busdays_table" only-target="0" reason="product_busdays_table: only-target"/>
+  <expect ref="c_product_busdays_table" different="0" reason="product_busdays_table: different"/>
+  <expect ref="c_product_busdays_table" duplicates="0" reason="product_busdays_table: duplicates"/>
+  <sql id="n_security_info_table" db="target" timeout="3600"><![CDATA[
+    SELECT "security_id", "derivative_type", "product_code", "underlying1_id", "underlying2_id", "vol1_id", "vol2_id", "strike", "strike1", "strike2", "maturity_date", "settlement_type", "settlement_source", "quanto_type", "currency", "barrier_type", "barrier_obs_type", "barrier1_level", "barrier1_obs_startdate", "barrier1_obs_enddate", "barrier1_rebate", "barrier2_level", "barrier2_obs_startdate", "barrier2_obs_enddate", "barrier2_rebate", "averaging_frequency", "averaging_startdate", "averaging_enddate", "accumulation_frequency", "accumulation_startdate", "accumulation_enddate", "contract_month", "status" FROM opera."security_info_table" WHERE tenant_id = :tenant AND business_unit = :bu
+  ]]></sql>
+  <sql id="o_security_info_table" db="target" timeout="3600"><![CDATA[
+    SELECT "security_id", "derivative_type", "product_code", "underlying1_id", "underlying2_id", "vol1_id", "vol2_id", "strike", "strike1", "strike2", "maturity_date", "settlement_type", "settlement_source", "quanto_type", "currency", "barrier_type", "barrier_obs_type", "barrier1_level", "barrier1_obs_startdate", "barrier1_obs_enddate", "barrier1_rebate", "barrier2_level", "barrier2_obs_startdate", "barrier2_obs_enddate", "barrier2_rebate", "averaging_frequency", "averaging_startdate", "averaging_enddate", "accumulation_frequency", "accumulation_startdate", "accumulation_enddate", "contract_month", "status" FROM temp_opera_refresh."security_info_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu))
+  ]]></sql>
+  <compare id="c_security_info_table" source="n_security_info_table" target="o_security_info_table" export="sample">
+    <key columns="security_id"/>
+    <column name="strike" absTol="0.0001"/>
+    <column name="strike1" absTol="0.0001"/>
+    <column name="strike2" absTol="0.0001"/>
+    <column name="barrier1_level" absTol="0.0001"/>
+    <column name="barrier1_rebate" absTol="0.0001"/>
+    <column name="barrier2_level" absTol="0.0001"/>
+    <column name="barrier2_rebate" absTol="0.0001"/>
+  </compare>
+  <expect ref="c_security_info_table" only-source="0" reason="security_info_table: only-source"/>
+  <expect ref="c_security_info_table" only-target="0" reason="security_info_table: only-target"/>
+  <expect ref="c_security_info_table" different="0" reason="security_info_table: different"/>
+  <expect ref="c_security_info_table" duplicates="0" reason="security_info_table: duplicates"/>
+  <sql id="n_cloned_security_info_table" db="target" timeout="3600"><![CDATA[
+    SELECT "security_id", "derivative_type", "product_code", "underlying1_id", "underlying2_id", "vol1_id", "vol2_id", "strike", "strike1", "strike2", "maturity_date", "settlement_type", "settlement_source", "quanto_type", "currency", "barrier_type", "barrier_obs_type", "barrier1_level", "barrier1_obs_startdate", "barrier1_obs_enddate", "barrier1_rebate", "barrier2_level", "barrier2_obs_startdate", "barrier2_obs_enddate", "barrier2_rebate", "averaging_frequency", "averaging_startdate", "averaging_enddate", "accumulation_frequency", "accumulation_startdate", "accumulation_enddate", "contract_month", "status" FROM opera."cloned_security_info_table" WHERE tenant_id = :tenant AND business_unit = :bu
+  ]]></sql>
+  <sql id="o_cloned_security_info_table" db="target" timeout="3600"><![CDATA[
+    SELECT "security_id", "derivative_type", "product_code", "underlying1_id", "underlying2_id", "vol1_id", "vol2_id", "strike", "strike1", "strike2", "maturity_date", "settlement_type", "settlement_source", "quanto_type", "currency", "barrier_type", "barrier_obs_type", "barrier1_level", "barrier1_obs_startdate", "barrier1_obs_enddate", "barrier1_rebate", "barrier2_level", "barrier2_obs_startdate", "barrier2_obs_enddate", "barrier2_rebate", "averaging_frequency", "averaging_startdate", "averaging_enddate", "accumulation_frequency", "accumulation_startdate", "accumulation_enddate", "contract_month", "status" FROM temp_opera_refresh."cloned_security_info_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu))
+  ]]></sql>
+  <compare id="c_cloned_security_info_table" source="n_cloned_security_info_table" target="o_cloned_security_info_table" export="sample">
+    <key columns="security_id"/>
+    <column name="strike" absTol="0.0001"/>
+    <column name="strike1" absTol="0.0001"/>
+    <column name="strike2" absTol="0.0001"/>
+    <column name="barrier1_level" absTol="0.0001"/>
+    <column name="barrier1_rebate" absTol="0.0001"/>
+    <column name="barrier2_level" absTol="0.0001"/>
+    <column name="barrier2_rebate" absTol="0.0001"/>
+  </compare>
+  <expect ref="c_cloned_security_info_table" only-source="0" reason="cloned_security_info_table: only-source"/>
+  <expect ref="c_cloned_security_info_table" only-target="0" reason="cloned_security_info_table: only-target"/>
+  <expect ref="c_cloned_security_info_table" different="0" reason="cloned_security_info_table: different"/>
+  <expect ref="c_cloned_security_info_table" duplicates="0" reason="cloned_security_info_table: duplicates"/>
+  <sql id="n_calculated_settle_vol_table" db="target" timeout="3600"><![CDATA[
+    SELECT "security_id", "p1_vol", "p2_vol" FROM opera."calculated_settle_vol_table" WHERE tenant_id = :tenant AND business_unit = :bu
+  ]]></sql>
+  <sql id="o_calculated_settle_vol_table" db="target" timeout="3600"><![CDATA[
+    SELECT "security_id", "p1_vol", "p2_vol" FROM temp_opera_refresh."calculated_settle_vol_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu))
+  ]]></sql>
+  <compare id="c_calculated_settle_vol_table" source="n_calculated_settle_vol_table" target="o_calculated_settle_vol_table" export="sample">
+    <key columns="security_id"/>
+    <column name="p1_vol" absTol="0.0001"/>
+    <column name="p2_vol" absTol="0.0001"/>
+  </compare>
+  <expect ref="c_calculated_settle_vol_table" only-source="0" reason="calculated_settle_vol_table: only-source"/>
+  <expect ref="c_calculated_settle_vol_table" only-target="0" reason="calculated_settle_vol_table: only-target"/>
+  <expect ref="c_calculated_settle_vol_table" different="0" reason="calculated_settle_vol_table: different"/>
+  <expect ref="c_calculated_settle_vol_table" duplicates="0" reason="calculated_settle_vol_table: duplicates"/>
+  <sql id="n_calculated_traders_vol_table" db="target" timeout="3600"><![CDATA[
+    SELECT "subportfolio", "security_id", "p1_vol", "p2_vol" FROM opera."calculated_traders_vol_table" WHERE tenant_id = :tenant AND business_unit = :bu
+  ]]></sql>
+  <sql id="o_calculated_traders_vol_table" db="target" timeout="3600"><![CDATA[
+    SELECT "subportfolio", "security_id", "p1_vol", "p2_vol" FROM temp_opera_refresh."calculated_traders_vol_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu))
+  ]]></sql>
+  <compare id="c_calculated_traders_vol_table" source="n_calculated_traders_vol_table" target="o_calculated_traders_vol_table" export="sample">
+    <key columns="subportfolio,security_id"/>
+    <column name="p1_vol" absTol="0.0001"/>
+    <column name="p2_vol" absTol="0.0001"/>
+  </compare>
+  <expect ref="c_calculated_traders_vol_table" only-source="0" reason="calculated_traders_vol_table: only-source"/>
+  <expect ref="c_calculated_traders_vol_table" only-target="0" reason="calculated_traders_vol_table: only-target"/>
+  <expect ref="c_calculated_traders_vol_table" different="0" reason="calculated_traders_vol_table: different"/>
+  <expect ref="c_calculated_traders_vol_table" duplicates="0" reason="calculated_traders_vol_table: duplicates"/>
+  <sql id="n_security_settlement_value_table" db="target" timeout="3600"><![CDATA[
+    SELECT "security_id", "value_date", "settle_price", "settle_delta_1", "settle_delta_2", "settle_gamma_11", "settle_gamma_12", "settle_gamma_21", "settle_gamma_22", "settle_vega_1", "settle_vega_2", "settle_theta", "settle_chi", "settle_curr_exp" FROM opera."security_settlement_value_table" WHERE tenant_id = :tenant AND business_unit = :bu AND value_date = :valueDate
+  ]]></sql>
+  <sql id="o_security_settlement_value_table" db="target" timeout="3600"><![CDATA[
+    SELECT "security_id", "value_date", "settle_price", "settle_delta_1", "settle_delta_2", "settle_gamma_11", "settle_gamma_12", "settle_gamma_21", "settle_gamma_22", "settle_vega_1", "settle_vega_2", "settle_theta", "settle_chi", "settle_curr_exp" FROM temp_opera_refresh."security_settlement_value_table" WHERE (business_unit IS NULL OR upper(business_unit) = upper(:bu)) AND value_date = :valueDate
+  ]]></sql>
+  <compare id="c_security_settlement_value_table" source="n_security_settlement_value_table" target="o_security_settlement_value_table" export="sample">
+    <key columns="security_id,value_date"/>
+    <column name="settle_price" absTol="0.0001"/>
+    <column name="settle_delta_1" absTol="0.0001"/>
+    <column name="settle_delta_2" absTol="0.0001"/>
+    <column name="settle_gamma_11" absTol="0.0001"/>
+    <column name="settle_gamma_12" absTol="0.0001"/>
+    <column name="settle_gamma_21" absTol="0.0001"/>
+    <column name="settle_gamma_22" absTol="0.0001"/>
+    <column name="settle_vega_1" absTol="0.0001"/>
+    <column name="settle_vega_2" absTol="0.0001"/>
+    <column name="settle_theta" absTol="0.0001"/>
+    <column name="settle_chi" absTol="0.0001"/>
+    <column name="settle_curr_exp" absTol="0.0001"/>
+  </compare>
+  <expect ref="c_security_settlement_value_table" only-source="0" reason="security_settlement_value_table: only-source"/>
+  <expect ref="c_security_settlement_value_table" only-target="0" reason="security_settlement_value_table: only-target"/>
+  <expect ref="c_security_settlement_value_table" different="0" reason="security_settlement_value_table: different"/>
+  <expect ref="c_security_settlement_value_table" duplicates="0" reason="security_settlement_value_table: duplicates"/>
+  <sql id="n_cloned_settlement_vol_surf_table" db="target" timeout="3600"><![CDATA[
+    SELECT "value_date", "vol_id", "strike", "call_put_id", "settle_vol" FROM opera."cloned_settlement_vol_surf_table" WHERE tenant_id = :tenant AND value_date = :valueDate
+  ]]></sql>
+  <sql id="o_cloned_settlement_vol_surf_table" db="target" timeout="3600"><![CDATA[
+    SELECT "value_date", "vol_id", "strike", "call_put_id", "settle_vol" FROM temp_opera_refresh."cloned_settlement_vol_surf_table" WHERE value_date = :valueDate
+  ]]></sql>
+  <compare id="c_cloned_settlement_vol_surf_table" source="n_cloned_settlement_vol_surf_table" target="o_cloned_settlement_vol_surf_table" export="sample">
+    <key columns="vol_id,strike,call_put_id"/>
+    <column name="settle_vol" absTol="0.0001"/>
+  </compare>
+  <expect ref="c_cloned_settlement_vol_surf_table" only-source="0" reason="cloned_settlement_vol_surf_table: only-source"/>
+  <expect ref="c_cloned_settlement_vol_surf_table" only-target="0" reason="cloned_settlement_vol_surf_table: only-target"/>
+  <expect ref="c_cloned_settlement_vol_surf_table" different="0" reason="cloned_settlement_vol_surf_table: different"/>
+  <expect ref="c_cloned_settlement_vol_surf_table" duplicates="0" reason="cloned_settlement_vol_surf_table: duplicates"/>
+  <compress id="bundle" file="backdate-20-drill-diffs-cfs.zip"><include ref="c_product_busdays_table"/><include ref="c_security_info_table"/><include ref="c_cloned_security_info_table"/><include ref="c_calculated_settle_vol_table"/><include ref="c_calculated_traders_vol_table"/><include ref="c_security_settlement_value_table"/><include ref="c_cloned_settlement_vol_surf_table"/></compress>
+</rules>
