@@ -12,7 +12,7 @@
     <param name="valueDate" type="date" value="2026-11-06"/>
   </parameters>
 
-  <sql id="legacy-date" db="mysql-oprdb02" timeout="120" export="full"><![CDATA[
+  <sql id="legacy-date" db="mysql-oprdb01" timeout="120" export="full"><![CDATA[
     SELECT date_id, value_date, settlement_date, (value_date = :valueDate) AS is_backdated
     FROM dbsystemuat.valuation_date_table
   ]]></sql>
@@ -24,7 +24,7 @@
   <expect ref="legacy-date" column="is_backdated" equals="1" each="true" reason="legacy is still at the backdate; if not, backdate legacy again and refresh before judging any result below"/>
   <expect ref="new-date" column="is_backdated" equals="true" reason="new is at the backdate"/>
 
-  <sql id="lal-legacy" db="mysql-oprdb02" timeout="7200" fetchSize="10000"><![CDATA[
+  <sql id="lal-legacy" db="mysql-oprdb01" timeout="7200" fetchSize="10000"><![CDATA[
     SELECT trade_id, active_lots FROM dbsystemuat.deal_ticket_active_lots_view_cfs
   ]]></sql>
   <sql id="lal-new" db="target" timeout="7200" fetchSize="10000"><![CDATA[
@@ -39,7 +39,7 @@
   <expect ref="lal" different="0" reason="same active lots per trade"/>
   <expect ref="lal" duplicates="0" reason="one row per trade"/>
 
-  <sql id="fx-legacy" db="mysql-oprdb02" timeout="3600" fetchSize="10000"><![CDATA[
+  <sql id="fx-legacy" db="mysql-oprdb01" timeout="3600" fetchSize="10000"><![CDATA[
     SELECT trade_id, fx_nc_factor FROM dbsystemuat.fx_nc_factor_table_cfs
   ]]></sql>
   <sql id="fx-new" db="target" timeout="3600" fetchSize="10000"><![CDATA[
