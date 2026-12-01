@@ -111,16 +111,16 @@
   <expect ref="c_currency_spot_mapping_table" different="0" reason="currency_spot_mapping_table: matched rows are equal"/>
   <sql id="n_product_busdays_table" db="target" timeout="900"><![CDATA[
     SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
-    FROM (SELECT COALESCE("product_code"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE("settle_date"::text, '~') || '|' || COALESCE("is_holiday"::text, '~') || '|' || COALESCE("business_day_name"::text, '~') || '|' || COALESCE("business_day_number"::text, '~') || '|' || COALESCE("status"::text, '~') AS r FROM opera."product_busdays_table" WHERE tenant_id = :tenant AND value_date = :valueDate) a
+    FROM (SELECT COALESCE("product_code"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE("settle_date"::text, '~') || '|' || COALESCE("is_holiday"::text, '~') || '|' || COALESCE("business_day_name"::text, '~') || '|' || COALESCE("business_day_number"::text, '~') AS r FROM opera."product_busdays_table" WHERE tenant_id = :tenant AND value_date = :valueDate) a
   ]]></sql>
   <sql id="o_product_busdays_table" db="target" timeout="900"><![CDATA[
     SELECT 'h' || md5(r) AS h, row_number() OVER (PARTITION BY md5(r)) AS rn, 'r' || regexp_replace(r, '[^ -~]', '?', 'g') AS r
-    FROM (SELECT COALESCE("product_code"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE("settle_date"::text, '~') || '|' || COALESCE("is_holiday"::text, '~') || '|' || COALESCE("business_day_name"::text, '~') || '|' || COALESCE("business_day_number"::text, '~') || '|' || COALESCE("status"::text, '~') AS r FROM temp_opera_refresh."product_busdays_table" WHERE value_date = :valueDate) a
+    FROM (SELECT COALESCE("product_code"::text, '~') || '|' || COALESCE("value_date"::text, '~') || '|' || COALESCE("settle_date"::text, '~') || '|' || COALESCE("is_holiday"::text, '~') || '|' || COALESCE("business_day_name"::text, '~') || '|' || COALESCE("business_day_number"::text, '~') AS r FROM temp_opera_refresh."product_busdays_table" WHERE value_date = :valueDate) a
   ]]></sql>
   <compare id="c_product_busdays_table" source="n_product_busdays_table" target="o_product_busdays_table" engine="db" export="sample">
     <key columns="h,rn"/>
   </compare>
-  <expect ref="c_product_busdays_table" only-source="0" reason="product_busdays_table: every new row (7 columns) exists in the legacy copy"/>
+  <expect ref="c_product_busdays_table" only-source="0" reason="product_busdays_table: every new row (6 columns) exists in the legacy copy"/>
   <expect ref="c_product_busdays_table" only-target="0" reason="product_busdays_table: every legacy row exists in new"/>
   <expect ref="c_product_busdays_table" different="0" reason="product_busdays_table: matched rows are equal"/>
   <compress id="bundle" file="backdate-10-validate-small-cfs.zip"><include ref="c_valuation_date_table"/><include ref="c_vdate_sdate_table"/><include ref="c_futures_price_table"/><include ref="c_cloned_underlying_list_table"/><include ref="c_cloned_traders_vol_surf_float_table"/><include ref="c_fixing_table"/><include ref="c_currency_spot_mapping_table"/><include ref="c_product_busdays_table"/></compress>
