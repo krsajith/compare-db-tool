@@ -29,7 +29,7 @@ $rules = switch ($Mode) {
   'medium'    { @('backdate-11-validate-medium-cfs') }
   'heavy'     { @('backdate-12-validate-heavy-cfs') }
   'drill'     { @('backdate-20-drill-diffs-cfs') }
-  'recon'     { @('backdate-30-recon-settle-by-trade-cfs') }
+  'recon'     { @('backdate-31-recon-settle-column-counts-cfs','backdate-30-recon-settle-by-trade-cfs') }
   'direct'    { @('backdate-40-direct-legacy-cfs') }
   'all'       { @('backdate-10-validate-small-cfs','backdate-11-validate-medium-cfs','backdate-12-validate-heavy-cfs') }
 }
