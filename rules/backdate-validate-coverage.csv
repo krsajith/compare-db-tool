@@ -3,7 +3,6 @@ latest_active_lot,not loaded in temp_opera_refresh yet
 fx_nc_factor_cache,no legacy table of that name
 eod_realised_premium_table,"excluded: history or run log, not date driven"
 futures_last_actual_price_table,no legacy table of that name
-calculated_last_actual_vol_table,not loaded in temp_opera_refresh yet
 curr_mult_table,not loaded in temp_opera_refresh yet
 helper_netting_log_table,"excluded: history or run log, not date driven"
 cancel_netting_log_table,"excluded: history or run log, not date driven"
