@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-fix-07-legacy-cache-procedure-text">
+  <!--
+    Fetch the text of the legacy procedures that fill the settle cache tables (found by recon-fix-06). Read only, legacy only (mysql-oprdb02), text only.
+    sp_helper_settle_p_and_g_cache_table_creation_cfs is NOT in the db-schema dump (orm and rov are). It is the real source of the CFS cache values:
+    the live cache shows thick-style mtm-usd for dead fixed trades while the live views do not.
+    create_recon_refresh_view_cache_table is the orchestrator (which procedures it calls, in which order).
+    sp_helper_settle_p_and_g_cache_table_creation_orm and _rov are fetched too so the live text can be compared with the dump.
+    Output: one row per routine, full text in column routine_definition, plus the last_altered date.
+  -->
+  <parameters>
+    <param name="schema" type="string" value="dbsystemuat"/>
+  </parameters>
+
+  <sql id="procs" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT routine_name, last_altered, char_length(routine_definition) AS text_length, routine_definition
+    FROM information_schema.routines
+    WHERE routine_schema = :schema
+      AND routine_name IN ('sp_helper_settle_p_and_g_cache_table_creation_cfs', 'sp_helper_settle_p_and_g_cache_table_creation_orm',
+                           'sp_helper_settle_p_and_g_cache_table_creation_rov', 'create_recon_refresh_view_cache_table')
+    ORDER BY routine_name
+  ]]></sql>
+  <expect ref="procs" rows="&gt;=4" reason="the four procedures are readable in information_schema"/>
+
+  <compress id="bundle" file="recon-fix-07-legacy-cache-procedure-text.zip">
+    <include ref="procs"/>
+  </compress>
+</rules>
