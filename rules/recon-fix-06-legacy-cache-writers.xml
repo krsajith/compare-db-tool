@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-fix-06-legacy-cache-writers">
+  <!--
+    Who fills the legacy CFS settle cache helper_settle_p_and_g_view_cache_table_cfs? Names and sizes only. Read only, legacy only (mysql-oprdb02).
+    Why: the live legacy view text (recon-fix-05) gives plain two-factor mtm-usd for dead fixed trades, but the live cache holds thick-style values
+    (recon-fix-03). And sp_all_recon_refresh does not refresh the cfs, orm or rov caches. So something else writes the cache.
+    Query routines: every stored procedure or function whose text mentions a settle cache table of cfs, orm or rov.
+    Query events: scheduled events (MySQL event scheduler) and their text size.
+    Query tables: size and last update of the cache tables, to see when the cache was last written (update_time may be empty for some engines).
+    Flags in routines show whether the writer's text has the single-factor branch (CM KO, CM CRD, CM RS, EG THE) or the thick-style words.
+  -->
+  <parameters>
+    <param name="schema" type="string" value="dbsystemuat"/>
+  </parameters>
+
+  <sql id="routines" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT routine_schema, routine_name, routine_type, char_length(routine_definition) AS text_length, last_altered,
+           LOCATE('cache_table_cfs', LOWER(routine_definition)) > 0 AS writes_cfs,
+           LOCATE('cache_table_orm', LOWER(routine_definition)) > 0 AS writes_orm,
+           LOCATE('cache_table_rov', LOWER(routine_definition)) > 0 AS writes_rov,
+           LOCATE('CM RS', routine_definition) > 0 AS has_cm_rs,
+           LOCATE('CM CRD', routine_definition) > 0 AS has_cm_crd,
+           LOCATE('is_fixing_done', LOWER(routine_definition)) > 0 AS has_fixing
+    FROM information_schema.routines
+    WHERE routine_schema = :schema
+      AND (LOWER(routine_definition) LIKE '%helper_settle_p_and_g_view_cache_table_cfs%'
+        OR LOWER(routine_definition) LIKE '%helper_settle_p_and_g_view_cache_table_orm%'
+        OR LOWER(routine_definition) LIKE '%helper_settle_p_and_g_view_cache_table_rov%')
+    ORDER BY routine_name
+  ]]></sql>
+
+  <sql id="events" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT event_schema, event_name, status, event_type, execute_at, interval_value, interval_field, last_executed, char_length(event_definition) AS text_length,
+           LOWER(event_definition) LIKE '%cache_table%' AS touches_cache, event_definition
+    FROM information_schema.events
+    WHERE event_schema = :schema
+    ORDER BY event_name
+  ]]></sql>
+
+  <sql id="tables" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT table_name, table_rows, create_time, update_time, engine
+    FROM information_schema.tables
+    WHERE table_schema = :schema
+      AND table_name IN ('helper_settle_p_and_g_view_cache_table_cfs', 'helper_settle_p_and_g_view_cache_table_orm', 'helper_settle_p_and_g_view_cache_table_rov')
+    ORDER BY table_name
+  ]]></sql>
+  <expect ref="tables" rows="&gt;=1" reason="the legacy cache tables exist"/>
+
+  <compress id="bundle" file="recon-fix-06-legacy-cache-writers.zip">
+    <include ref="routines"/><include ref="events"/><include ref="tables"/>
+  </compress>
+</rules>
