@@ -14,7 +14,7 @@
   <sql id="procs" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
     SELECT routine_name, last_altered, char_length(routine_definition) AS text_length, routine_definition
     FROM information_schema.routines
-    WHERE routine_schema = :schema AND routine_name LIKE 'sp\_helper\_settle\_p\_and\_g\_cache\_table\_creation%'
+    WHERE routine_schema = :schema AND routine_name LIKE 'sp_helper_settle_p_and_g_cache_table_creation%'
     ORDER BY routine_name
   ]]></sql>
   <expect ref="procs" rows="&gt;=1" reason="the cache procedures are readable"/>
@@ -22,7 +22,7 @@
   <sql id="caches" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
     SELECT table_name, table_rows, create_time, update_time
     FROM information_schema.tables
-    WHERE table_schema = :schema AND table_name LIKE 'helper\_settle\_p\_and\_g\_view\_cache\_table%'
+    WHERE table_schema = :schema AND table_name LIKE 'helper_settle_p_and_g_view_cache_table%'
     ORDER BY table_name
   ]]></sql>
   <expect ref="caches" rows="&gt;=1" reason="the cache tables exist"/>
