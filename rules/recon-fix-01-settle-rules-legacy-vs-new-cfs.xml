@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-fix-01-settle-rules-legacy-vs-new-cfs">
+  <!--
+    Recon settle rules: legacy MySQL settle cache against the new published settle snapshot, CFS, one date. Read only.
+    Purpose: decide the recon_materialize_settle v7 fixes with numbers (impact analysis, analysis/recon-impact-matrix-2026-12-02.md).
+
+    Legacy: dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs (one date only, trade_id carries the suffix -CFS).
+    New:    opera.helper_settle_p_and_g_view_cache_table (view on the published recon_settle_snapshot run, target database).
+    The legacy cache has no is_fixing_done, nc_factor, fx_nc_factor or invenio_product_code columns, so the populations are chosen on the new side
+    and the legacy rows are fetched for the same trade ids. Product is shown by the short product_code (KO, CRD, THE ...).
+
+    Four questions, one compare each:
+      A  Dead and live fixed futures and CS products (is_fixing_done = 1): do mtm_usd, cumulative_mtm_usd, realised_mtm_usd agree?
+         Legacy: only the cumulative column of CFS and ROV uses fx_nc_factor only, for dead futures of CM KO, CM CRD, EG THE.
+         New builder: product list CM KO, CM RS, and mtm_usd/realised use the same switch. Differences by product show which list is right.
+      B  Netting divide: trades with maturity after the settlement date, not_netted or partially_netted, group_type not FXD.
+         Legacy p_and_g divides mtm-usd and cumulative-mtm-usd by fx_nc_factor for them. Not found in the new code.
+      C  Expired fx_vanilla options (maturity before the settlement date): settle_price, market_value and USD values. This is the case of changeset 13.
+      D  Expired fx_amer options: legacy treats them like any other option (normal settle price). If new equals legacy here, fx_amer must NOT be in the rule.
+
+    Expected: the rule prints FAIL where the new snapshot differs from legacy. A FAIL is the finding, not an error. Rounding: USD columns 0.01, prices 0.000001.
+    Parameters: tenant, valueDate (the date both sides hold: see the discovery queries first), limit rows per population.
+    Run with the target-env flag (dev or UAT). The legacy datasource is mysql-oprdb02.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="valueDate" type="date" value="2026-11-06"/>
+  </parameters>
+
+  <!-- discovery: which dates each side holds -->
+  <sql id="legacy-dates" db="mysql-oprdb02" timeout="300" export="full"><![CDATA[
+    SELECT value_date, count(*) AS row_count, count(DISTINCT trade_id) AS trades
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+    GROUP BY value_date
+    ORDER BY value_date DESC
+    LIMIT 10
+  ]]></sql>
+  <sql id="new-dates" db="target" timeout="300" export="full"><![CDATA[
+    SELECT settlement_date, count(*) AS row_count, count(DISTINCT trade_id) AS trades, max(published_at) AS published_at
+    FROM opera.helper_settle_p_and_g_view_cache_table
+    WHERE tenant_id = :tenant AND business_unit = 'CFS'
+    GROUP BY settlement_date
+    ORDER BY settlement_date DESC
+    LIMIT 10
+  ]]></sql>
+  <expect ref="legacy-dates" rows="&gt;=1" reason="legacy settle cache has rows"/>
+  <expect ref="new-dates" rows="&gt;=1" reason="new settle snapshot is published"/>
+
+  <!-- population sizes on the new side, so the limits below are known -->
+  <sql id="pop-sizes" db="target" timeout="600" export="full"><![CDATA[
+    SELECT
+      count(*) FILTER (WHERE is_fixing_done = 1 AND lower(derivative_type) IN ('future','cs_future','cs_vanilla_call','cs_vanilla_put')) AS a_fixed_futures_cs,
+      count(*) FILTER (WHERE maturity_date > settlement_date AND lower(netting_status) IN ('not_netted','partially_netted') AND COALESCE(group_type,'') <> 'FXD') AS b_netting_divide,
+      count(*) FILTER (WHERE lower(derivative_type) LIKE 'fx_vanilla%' AND maturity_date < settlement_date) AS c_expired_fx_vanilla,
+      count(*) FILTER (WHERE lower(derivative_type) LIKE 'fx_amer%' AND maturity_date < settlement_date) AS d_expired_fx_amer
+    FROM opera.helper_settle_p_and_g_view_cache_table
+    WHERE tenant_id = :tenant AND business_unit = 'CFS' AND settlement_date = :valueDate
+  ]]></sql>
+
+  <!-- A: fixed futures and CS products -->
+  <sql id="new-a" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    SELECT trade_id, product_code, lower(derivative_type) AS derivative_type, lower(deal_status) AS deal_status,
+           active_lots, settle_price, mtm_usd, cumulative_mtm_usd, realised_mtm_usd, unrealised_mtm_usd
+    FROM opera.helper_settle_p_and_g_view_cache_table
+    WHERE tenant_id = :tenant AND business_unit = 'CFS' AND settlement_date = :valueDate
+      AND is_fixing_done = 1 AND lower(derivative_type) IN ('future','cs_future','cs_vanilla_call','cs_vanilla_put')
+    ORDER BY trade_id
+    LIMIT 90000
+  ]]></sql>
+  <sql id="old-a" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-a"><![CDATA[
+    SELECT trade_id, product_code, lower(derivative_type) AS derivative_type, lower(deal_status) AS deal_status,
+           active_lots, settle_price, `mtm-usd` AS mtm_usd, `cumulative-mtm-usd` AS cumulative_mtm_usd,
+           `realised-mtm-usd` AS realised_mtm_usd, `unrealised-mtm-usd` AS unrealised_mtm_usd
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+    WHERE value_date = :valueDate AND trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <compare id="cmp-a" source="old-a" target="new-a">
+    <key columns="trade_id"/>
+    <column name="product_code" ignore="true"/>
+    <column name="active_lots" absTol="0.000001"/>
+    <column name="settle_price" absTol="0.000001"/>
+    <column name="mtm_usd" absTol="0.01"/>
+    <column name="cumulative_mtm_usd" absTol="0.01"/>
+    <column name="realised_mtm_usd" absTol="0.01"/>
+    <column name="unrealised_mtm_usd" absTol="0.01"/>
+    <breakdown columns="product_code,deal_status" top="25"/>
+    <breakdown columns="derivative_type,deal_status" top="10"/>
+  </compare>
+  <expect ref="cmp-a" matched="&gt;=1" reason="fixed futures and CS products compared"/>
+  <expect ref="cmp-a" duplicates="0" reason="one row per trade id on both sides"/>
+  <expect ref="cmp-a" different="0" reason="USD values of fixed futures equal legacy (a difference shows which product and which column)"/>
+
+  <!-- B: netting divide -->
+  <sql id="new-b" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    SELECT trade_id, product_code, lower(derivative_type) AS derivative_type, lower(deal_status) AS deal_status, lower(netting_status) AS netting_status,
+           mtm_nc, mtm_usd, cumulative_mtm_nc, cumulative_mtm_usd, realised_mtm_usd
+    FROM opera.helper_settle_p_and_g_view_cache_table
+    WHERE tenant_id = :tenant AND business_unit = 'CFS' AND settlement_date = :valueDate
+      AND maturity_date > settlement_date AND lower(netting_status) IN ('not_netted','partially_netted') AND COALESCE(group_type,'') <> 'FXD'
+      AND active_lots <> 0
+    ORDER BY trade_id
+    LIMIT 30000
+  ]]></sql>
+  <sql id="old-b" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-b"><![CDATA[
+    SELECT trade_id, product_code, lower(derivative_type) AS derivative_type, lower(deal_status) AS deal_status, lower(netting_status) AS netting_status,
+           `mtm-nc` AS mtm_nc, `mtm-usd` AS mtm_usd, `cumulative-mtm-nc` AS cumulative_mtm_nc, `cumulative-mtm-usd` AS cumulative_mtm_usd,
+           `realised-mtm-usd` AS realised_mtm_usd
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+    WHERE value_date = :valueDate AND trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <compare id="cmp-b" source="old-b" target="new-b">
+    <key columns="trade_id"/>
+    <column name="product_code" ignore="true"/>
+    <column name="mtm_nc" absTol="0.01"/>
+    <column name="mtm_usd" absTol="0.01"/>
+    <column name="cumulative_mtm_nc" absTol="0.01"/>
+    <column name="cumulative_mtm_usd" absTol="0.01"/>
+    <column name="realised_mtm_usd" absTol="0.01"/>
+    <breakdown columns="derivative_type,netting_status" top="15"/>
+    <breakdown columns="product_code" top="15"/>
+  </compare>
+  <expect ref="cmp-b" matched="&gt;=1" reason="netting divide population compared"/>
+  <expect ref="cmp-b" duplicates="0" reason="one row per trade id on both sides"/>
+  <expect ref="cmp-b" different="0" reason="USD values equal legacy (a difference by the fx_nc_factor ratio would mean the netting divide is missing)"/>
+
+  <!-- C: expired fx_vanilla -->
+  <sql id="new-c" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    SELECT trade_id, lower(derivative_type) AS derivative_type, lower(deal_status) AS deal_status, maturity_date,
+           active_lots, settle_price, market_value, mtm_usd, cumulative_mtm_usd, realised_mtm_usd
+    FROM opera.helper_settle_p_and_g_view_cache_table
+    WHERE tenant_id = :tenant AND business_unit = 'CFS' AND settlement_date = :valueDate
+      AND lower(derivative_type) LIKE 'fx_vanilla%' AND maturity_date < settlement_date
+    ORDER BY trade_id
+    LIMIT 30000
+  ]]></sql>
+  <sql id="old-c" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-c"><![CDATA[
+    SELECT trade_id, lower(derivative_type) AS derivative_type, lower(deal_status) AS deal_status, maturity_date,
+           active_lots, settle_price, market_value, `mtm-usd` AS mtm_usd, `cumulative-mtm-usd` AS cumulative_mtm_usd,
+           `realised-mtm-usd` AS realised_mtm_usd
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+    WHERE value_date = :valueDate AND trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <compare id="cmp-c" source="old-c" target="new-c">
+    <key columns="trade_id"/>
+    <column name="maturity_date" dateOnly="true"/>
+    <column name="active_lots" absTol="0.000001"/>
+    <column name="settle_price" absTol="0.000001"/>
+    <column name="market_value" absTol="0.01"/>
+    <column name="mtm_usd" absTol="0.01"/>
+    <column name="cumulative_mtm_usd" absTol="0.01"/>
+    <column name="realised_mtm_usd" absTol="0.01"/>
+    <breakdown columns="derivative_type,deal_status" top="15"/>
+  </compare>
+  <expect ref="cmp-c" matched="&gt;=1" reason="expired fx_vanilla options compared"/>
+  <expect ref="cmp-c" duplicates="0" reason="one row per trade id on both sides"/>
+  <expect ref="cmp-c" different="0" reason="expired fx_vanilla settle price and values equal legacy (the 0.0295264 versus 0.0951545 case)"/>
+
+  <!-- D: expired fx_amer -->
+  <sql id="new-d" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    SELECT trade_id, lower(derivative_type) AS derivative_type, lower(deal_status) AS deal_status, maturity_date,
+           active_lots, settle_price, market_value, mtm_usd, cumulative_mtm_usd, realised_mtm_usd
+    FROM opera.helper_settle_p_and_g_view_cache_table
+    WHERE tenant_id = :tenant AND business_unit = 'CFS' AND settlement_date = :valueDate
+      AND lower(derivative_type) LIKE 'fx_amer%' AND maturity_date < settlement_date
+    ORDER BY trade_id
+    LIMIT 30000
+  ]]></sql>
+  <sql id="old-d" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-d"><![CDATA[
+    SELECT trade_id, lower(derivative_type) AS derivative_type, lower(deal_status) AS deal_status, maturity_date,
+           active_lots, settle_price, market_value, `mtm-usd` AS mtm_usd, `cumulative-mtm-usd` AS cumulative_mtm_usd,
+           `realised-mtm-usd` AS realised_mtm_usd
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+    WHERE value_date = :valueDate AND trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <compare id="cmp-d" source="old-d" target="new-d">
+    <key columns="trade_id"/>
+    <column name="maturity_date" dateOnly="true"/>
+    <column name="active_lots" absTol="0.000001"/>
+    <column name="settle_price" absTol="0.000001"/>
+    <column name="market_value" absTol="0.01"/>
+    <column name="mtm_usd" absTol="0.01"/>
+    <column name="cumulative_mtm_usd" absTol="0.01"/>
+    <column name="realised_mtm_usd" absTol="0.01"/>
+    <breakdown columns="derivative_type,deal_status" top="15"/>
+  </compare>
+  <expect ref="cmp-d" duplicates="0" reason="one row per trade id on both sides"/>
+  <expect ref="cmp-d" different="0" reason="expired fx_amer values equal legacy: if this passes, fx_amer must stay out of the expiry price rule"/>
+
+  <compress id="bundle" file="recon-fix-01-settle-rules-legacy-vs-new-cfs.zip">
+    <include ref="legacy-dates"/><include ref="new-dates"/><include ref="pop-sizes"/>
+    <include ref="cmp-a"/><include ref="cmp-b"/><include ref="cmp-c"/><include ref="cmp-d"/>
+  </compress>
+</rules>
