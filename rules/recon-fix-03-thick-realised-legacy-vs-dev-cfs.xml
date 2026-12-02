@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-fix-03-thick-realised-legacy-vs-dev-cfs">
+  <!--
+    Is the thick FX rule on mtm_usd and realised_mtm_usd right? Dead CFS trades with the fixing done: legacy MySQL cache against the latest published dev snapshot. Read only.
+    Why this works across two dates: a dead trade keeps its expiry price and its lots, so its realised USD should not move between the dev snapshot date and the legacy cache date.
+    Not exact if a trade changed in between (settle price column is compared too, so such rows show up as price differences, not as factor differences).
+    New side: opera.recon_settle_snapshot of the latest published run of the BU in :bu (read through the pointer, not the view, the view scan timed out on dev).
+    Legacy: dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs, one date only, columns with hyphens. Trade ids are fetched from the new side list.
+    Reading the result: if mtm_usd and realised_mtm_usd DIFFER while settle_price and active_lots MATCH, the factor rule decides. Breakdown by product shows which products.
+    If legacy equals the new snapshot for most products, the thick rule is a faithful port. If legacy equals the plain nc_factor times fx_nc_factor formula (see recon-fix-02 sums), the thick rule is wrong.
+    Cumulative_mtm_usd is compared as well (CM CRD and CM RS are the known product list difference).
+    A FAIL on the difference check is the finding, not an error. Run with the target-env flag set to postgres-dev. Legacy datasource is mysql-oprdb02.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+  </parameters>
+
+  <sql id="legacy-dates" db="mysql-oprdb02" timeout="300" export="full"><![CDATA[
+    SELECT value_date, count(*) AS row_count,
+           sum(deal_status = 'dead') AS dead_rows
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+    GROUP BY value_date
+    ORDER BY value_date DESC
+    LIMIT 5
+  ]]></sql>
+  <expect ref="legacy-dates" rows="&gt;=1" reason="legacy settle cache has rows"/>
+
+  <sql id="new-dead" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    WITH d AS (
+      SELECT p.settlement_date AS dt, p.published_run_id AS rid
+      FROM opera.recon_snapshot_pointer p
+      WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit = :bu
+      ORDER BY p.settlement_date DESC LIMIT 1
+    )
+    SELECT s.trade_id, s.invenio_product_code AS product, lower(s.derivative_type) AS derivative_type, lower(s.deal_status) AS deal_status,
+           s.active_lots, s.settle_price, s.mtm_usd, s.realised_mtm_usd, s.cumulative_mtm_usd
+    FROM opera.recon_settle_snapshot s, d
+    WHERE s.tenant_id = :tenant AND s.business_unit = :bu AND s.settlement_date = d.dt AND s.run_id = d.rid
+      AND s.is_fixing_done = 1 AND lower(s.deal_status) = 'dead'
+    ORDER BY s.trade_id
+    LIMIT 60000
+  ]]></sql>
+  <expect ref="new-dead" rows="&gt;=1" reason="dev snapshot has dead fixed rows"/>
+
+  <sql id="old-dead" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-dead"><![CDATA[
+    SELECT trade_id, lower(derivative_type) AS derivative_type, lower(deal_status) AS deal_status,
+           active_lots, settle_price, `mtm-usd` AS mtm_usd, `realised-mtm-usd` AS realised_mtm_usd, `cumulative-mtm-usd` AS cumulative_mtm_usd
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+    WHERE trade_id IN (:n.trade_id[])
+  ]]></sql>
+
+  <compare id="cmp-dead" source="old-dead" target="new-dead">
+    <key columns="trade_id"/>
+    <column name="product" ignore="true"/>
+    <column name="deal_status" ignore="true"/>
+    <column name="active_lots" absTol="0.000001"/>
+    <column name="settle_price" absTol="0.000001"/>
+    <column name="mtm_usd" absTol="0.01"/>
+    <column name="realised_mtm_usd" absTol="0.01"/>
+    <column name="cumulative_mtm_usd" absTol="0.01"/>
+    <breakdown columns="product,derivative_type" top="30"/>
+  </compare>
+  <expect ref="cmp-dead" matched="&gt;=1" reason="dead fixed trades found on both sides (0 would mean the trade id format differs, for example the BU suffix)"/>
+  <expect ref="cmp-dead" duplicates="0" reason="one row per trade id on both sides"/>
+  <expect ref="cmp-dead" different="0" reason="dev snapshot equals legacy for dead fixed trades (a difference with equal price and lots is the factor rule)"/>
+
+  <compress id="bundle" file="recon-fix-03-thick-realised-legacy-vs-dev-cfs.zip">
+    <include ref="legacy-dates"/><include ref="new-dead"/><include ref="old-dead"/><include ref="cmp-dead"/>
+  </compress>
+</rules>
