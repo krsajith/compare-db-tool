@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-fix-09-all-bu-cache-procedures-live">
+  <!--
+    Live text of the settle cache procedure of EVERY business unit, and how fresh every legacy cache table is. Read only, legacy only (mysql-oprdb02).
+    Purpose: confirm per business unit whether the thick rule (mtm-usd with the FX factor only for dead trades with fixing done) and the cumulative product list are in the live procedure,
+    and show that the values are stored (cache table rows and last update time per business unit).
+    Query procs: routine_name, last_altered and the full text of sp_helper_settle_p_and_g_cache_table_creation_%.
+    Query caches: table_rows, create_time, update_time of helper_settle_p_and_g_view_cache_table_%.
+  -->
+  <parameters>
+    <param name="schema" type="string" value="dbsystemuat"/>
+  </parameters>
+
+  <sql id="procs" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT routine_name, last_altered, char_length(routine_definition) AS text_length, routine_definition
+    FROM information_schema.routines
+    WHERE routine_schema = :schema AND routine_name LIKE 'sp\_helper\_settle\_p\_and\_g\_cache\_table\_creation%'
+    ORDER BY routine_name
+  ]]></sql>
+  <expect ref="procs" rows="&gt;=1" reason="the cache procedures are readable"/>
+
+  <sql id="caches" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT table_name, table_rows, create_time, update_time
+    FROM information_schema.tables
+    WHERE table_schema = :schema AND table_name LIKE 'helper\_settle\_p\_and\_g\_view\_cache\_table%'
+    ORDER BY table_name
+  ]]></sql>
+  <expect ref="caches" rows="&gt;=1" reason="the cache tables exist"/>
+
+  <compress id="bundle" file="recon-fix-09-all-bu-cache-procedures-live.zip">
+    <include ref="procs"/><include ref="caches"/>
+  </compress>
+</rules>
