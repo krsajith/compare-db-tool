@@ -1,0 +1,302 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-fix-08-all-in-one-legacy-vs-dev">
+  <!--
+    One run for everything left: live legacy settle cache against the latest published dev snapshot, CFS and ORM, four populations each. Read only.
+    Legacy: dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs and _orm (one date only, 2 Dec). New: recon_settle_snapshot of the latest published run (dev, 30 Nov), read through the pointer.
+    The two sides hold different dates, so the rule compares RATIOS that do not depend on price: usd_ratio = mtm-usd / mtm-nc and cum_ratio = cumulative-mtm-usd / cumulative-mtm-nc.
+    Expired options keep their expiry price, so settle_price is compared directly for them.
+    Populations: divide = live not netted trades with maturity after settlement (legacy divides USD by fx_nc_factor, builder has no such step),
+                 live = other live trades, deadfix = dead trades with fixing done (thick rule, product lists, ORM without thick),
+                 expired = expired fx_vanilla and fx_amer options (expiry price, fx_amer only CFS and ORM in legacy).
+    Reading it: a difference in usd_ratio in divide is the missing netting divide (ratio of about fx_nc_factor). In deadfix it is the thick rule or the product list, by product.
+    In expired a settle_price difference is the expiry price rule. ROV is not covered: the legacy ROV cache is empty.
+    A FAIL on a difference check is the finding, not an error. A trade netted between 30 Nov and 2 Dec can show as a small false difference. Run with the target-env flag set to postgres-dev.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <!-- CFS netting divide population (live, not netted, maturity after settlement) -->
+  <sql id="new-cfs-divide" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    WITH d AS (
+      SELECT p.settlement_date AS dt, p.published_run_id AS rid
+      FROM opera.recon_snapshot_pointer p
+      WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit = 'CFS'
+      ORDER BY p.settlement_date DESC LIMIT 1
+    )
+    SELECT s.trade_id, s.invenio_product_code AS product, lower(s.derivative_type) AS derivative_type, lower(s.netting_status) AS netting_status,
+           s.settle_price, CASE WHEN abs(s.mtm_nc) > 1 THEN round((s.mtm_usd / s.mtm_nc)::numeric, 6) END AS usd_ratio, CASE WHEN abs(s.cumulative_mtm_nc) > 1 THEN round((s.cumulative_mtm_usd / s.cumulative_mtm_nc)::numeric, 6) END AS cum_ratio
+    FROM opera.recon_settle_snapshot s, d
+    WHERE s.tenant_id = :tenant AND s.business_unit = 'CFS' AND s.settlement_date = d.dt AND s.run_id = d.rid
+      AND s.maturity_date > s.settlement_date AND lower(s.netting_status) IN ('not_netted','partially_netted') AND COALESCE(s.group_type,'') <> 'FXD' AND abs(s.mtm_nc) > 1
+    ORDER BY s.trade_id
+    LIMIT 6000
+  ]]></sql>
+  <sql id="old-cfs-divide" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-cfs-divide"><![CDATA[
+    SELECT trade_id, settle_price, CASE WHEN abs(`mtm-nc`) > 1 THEN round(`mtm-usd` / `mtm-nc`, 6) END AS usd_ratio, CASE WHEN abs(`cumulative-mtm-nc`) > 1 THEN round(`cumulative-mtm-usd` / `cumulative-mtm-nc`, 6) END AS cum_ratio
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+    WHERE trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <compare id="cmp-cfs-divide" source="old-cfs-divide" target="new-cfs-divide">
+    <key columns="trade_id"/>
+    <column name="product" ignore="true"/>
+    <column name="derivative_type" ignore="true"/>
+    <column name="netting_status" ignore="true"/>
+    <column name="settle_price" ignore="true"/>
+    <column name="usd_ratio" absTol="0.0001"/>
+    <column name="cum_ratio" absTol="0.0001"/>
+    <breakdown columns="product,derivative_type" top="20"/>
+    <breakdown columns="netting_status" top="5"/>
+  </compare>
+  <expect ref="cmp-cfs-divide" matched="&gt;=1" reason="CFS netting divide population (live, not netted, maturity after settlement): trades found on both sides"/>
+  <expect ref="cmp-cfs-divide" different="0" reason="CFS netting divide population (live, not netted, maturity after settlement): snapshot equals legacy"/>
+
+  <!-- CFS other live trades -->
+  <sql id="new-cfs-live" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    WITH d AS (
+      SELECT p.settlement_date AS dt, p.published_run_id AS rid
+      FROM opera.recon_snapshot_pointer p
+      WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit = 'CFS'
+      ORDER BY p.settlement_date DESC LIMIT 1
+    )
+    SELECT s.trade_id, s.invenio_product_code AS product, lower(s.derivative_type) AS derivative_type, lower(s.netting_status) AS netting_status,
+           s.settle_price, CASE WHEN abs(s.mtm_nc) > 1 THEN round((s.mtm_usd / s.mtm_nc)::numeric, 6) END AS usd_ratio, CASE WHEN abs(s.cumulative_mtm_nc) > 1 THEN round((s.cumulative_mtm_usd / s.cumulative_mtm_nc)::numeric, 6) END AS cum_ratio
+    FROM opera.recon_settle_snapshot s, d
+    WHERE s.tenant_id = :tenant AND s.business_unit = 'CFS' AND s.settlement_date = d.dt AND s.run_id = d.rid
+      AND lower(s.deal_status) = 'live' AND NOT (s.maturity_date > s.settlement_date AND lower(s.netting_status) IN ('not_netted','partially_netted') AND COALESCE(s.group_type,'') <> 'FXD') AND abs(s.mtm_nc) > 1
+    ORDER BY s.trade_id
+    LIMIT 6000
+  ]]></sql>
+  <sql id="old-cfs-live" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-cfs-live"><![CDATA[
+    SELECT trade_id, settle_price, CASE WHEN abs(`mtm-nc`) > 1 THEN round(`mtm-usd` / `mtm-nc`, 6) END AS usd_ratio, CASE WHEN abs(`cumulative-mtm-nc`) > 1 THEN round(`cumulative-mtm-usd` / `cumulative-mtm-nc`, 6) END AS cum_ratio
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+    WHERE trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <compare id="cmp-cfs-live" source="old-cfs-live" target="new-cfs-live">
+    <key columns="trade_id"/>
+    <column name="product" ignore="true"/>
+    <column name="derivative_type" ignore="true"/>
+    <column name="netting_status" ignore="true"/>
+    <column name="settle_price" ignore="true"/>
+    <column name="usd_ratio" absTol="0.0001"/>
+    <column name="cum_ratio" absTol="0.0001"/>
+    <breakdown columns="product,derivative_type" top="20"/>
+    <breakdown columns="netting_status" top="5"/>
+  </compare>
+  <expect ref="cmp-cfs-live" matched="&gt;=1" reason="CFS other live trades: trades found on both sides"/>
+  <expect ref="cmp-cfs-live" different="0" reason="CFS other live trades: snapshot equals legacy"/>
+
+  <!-- CFS dead trades with fixing done (thick rule and product list) -->
+  <sql id="new-cfs-deadfix" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    WITH d AS (
+      SELECT p.settlement_date AS dt, p.published_run_id AS rid
+      FROM opera.recon_snapshot_pointer p
+      WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit = 'CFS'
+      ORDER BY p.settlement_date DESC LIMIT 1
+    )
+    SELECT s.trade_id, s.invenio_product_code AS product, lower(s.derivative_type) AS derivative_type, lower(s.netting_status) AS netting_status,
+           s.settle_price, CASE WHEN abs(s.mtm_nc) > 1 THEN round((s.mtm_usd / s.mtm_nc)::numeric, 6) END AS usd_ratio, CASE WHEN abs(s.cumulative_mtm_nc) > 1 THEN round((s.cumulative_mtm_usd / s.cumulative_mtm_nc)::numeric, 6) END AS cum_ratio
+    FROM opera.recon_settle_snapshot s, d
+    WHERE s.tenant_id = :tenant AND s.business_unit = 'CFS' AND s.settlement_date = d.dt AND s.run_id = d.rid
+      AND lower(s.deal_status) = 'dead' AND s.is_fixing_done = 1 AND abs(s.mtm_nc) > 1
+    ORDER BY s.trade_id
+    LIMIT 6000
+  ]]></sql>
+  <sql id="old-cfs-deadfix" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-cfs-deadfix"><![CDATA[
+    SELECT trade_id, settle_price, CASE WHEN abs(`mtm-nc`) > 1 THEN round(`mtm-usd` / `mtm-nc`, 6) END AS usd_ratio, CASE WHEN abs(`cumulative-mtm-nc`) > 1 THEN round(`cumulative-mtm-usd` / `cumulative-mtm-nc`, 6) END AS cum_ratio
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+    WHERE trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <compare id="cmp-cfs-deadfix" source="old-cfs-deadfix" target="new-cfs-deadfix">
+    <key columns="trade_id"/>
+    <column name="product" ignore="true"/>
+    <column name="derivative_type" ignore="true"/>
+    <column name="netting_status" ignore="true"/>
+    <column name="settle_price" ignore="true"/>
+    <column name="usd_ratio" absTol="0.0001"/>
+    <column name="cum_ratio" absTol="0.0001"/>
+    <breakdown columns="product,derivative_type" top="20"/>
+    <breakdown columns="netting_status" top="5"/>
+  </compare>
+  <expect ref="cmp-cfs-deadfix" matched="&gt;=1" reason="CFS dead trades with fixing done (thick rule and product list): trades found on both sides"/>
+  <expect ref="cmp-cfs-deadfix" different="0" reason="CFS dead trades with fixing done (thick rule and product list): snapshot equals legacy"/>
+
+  <!-- CFS expired fx_vanilla and fx_amer options (expiry price) -->
+  <sql id="new-cfs-expired" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    WITH d AS (
+      SELECT p.settlement_date AS dt, p.published_run_id AS rid
+      FROM opera.recon_snapshot_pointer p
+      WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit = 'CFS'
+      ORDER BY p.settlement_date DESC LIMIT 1
+    )
+    SELECT s.trade_id, s.invenio_product_code AS product, lower(s.derivative_type) AS derivative_type, lower(s.netting_status) AS netting_status,
+           s.settle_price, CASE WHEN abs(s.mtm_nc) > 1 THEN round((s.mtm_usd / s.mtm_nc)::numeric, 6) END AS usd_ratio, CASE WHEN abs(s.cumulative_mtm_nc) > 1 THEN round((s.cumulative_mtm_usd / s.cumulative_mtm_nc)::numeric, 6) END AS cum_ratio
+    FROM opera.recon_settle_snapshot s, d
+    WHERE s.tenant_id = :tenant AND s.business_unit = 'CFS' AND s.settlement_date = d.dt AND s.run_id = d.rid
+      AND (lower(s.derivative_type) LIKE 'fx_vanilla%' OR lower(s.derivative_type) LIKE 'fx_amer%') AND s.maturity_date < s.settlement_date
+    ORDER BY s.trade_id
+    LIMIT 6000
+  ]]></sql>
+  <sql id="old-cfs-expired" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-cfs-expired"><![CDATA[
+    SELECT trade_id, settle_price, CASE WHEN abs(`mtm-nc`) > 1 THEN round(`mtm-usd` / `mtm-nc`, 6) END AS usd_ratio, CASE WHEN abs(`cumulative-mtm-nc`) > 1 THEN round(`cumulative-mtm-usd` / `cumulative-mtm-nc`, 6) END AS cum_ratio
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+    WHERE trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <compare id="cmp-cfs-expired" source="old-cfs-expired" target="new-cfs-expired">
+    <key columns="trade_id"/>
+    <column name="product" ignore="true"/>
+    <column name="derivative_type" ignore="true"/>
+    <column name="netting_status" ignore="true"/>
+    <column name="settle_price" absTol="0.000001"/>
+    <column name="usd_ratio" absTol="0.0001"/>
+    <column name="cum_ratio" absTol="0.0001"/>
+    <breakdown columns="product,derivative_type" top="20"/>
+    <breakdown columns="netting_status" top="5"/>
+  </compare>
+  <expect ref="cmp-cfs-expired" matched="&gt;=1" reason="CFS expired fx_vanilla and fx_amer options (expiry price): trades found on both sides"/>
+  <expect ref="cmp-cfs-expired" different="0" reason="CFS expired fx_vanilla and fx_amer options (expiry price): snapshot equals legacy"/>
+
+  <!-- ORM netting divide population (live, not netted, maturity after settlement) -->
+  <sql id="new-orm-divide" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    WITH d AS (
+      SELECT p.settlement_date AS dt, p.published_run_id AS rid
+      FROM opera.recon_snapshot_pointer p
+      WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit = 'ORM'
+      ORDER BY p.settlement_date DESC LIMIT 1
+    )
+    SELECT s.trade_id, s.invenio_product_code AS product, lower(s.derivative_type) AS derivative_type, lower(s.netting_status) AS netting_status,
+           s.settle_price, CASE WHEN abs(s.mtm_nc) > 1 THEN round((s.mtm_usd / s.mtm_nc)::numeric, 6) END AS usd_ratio, CASE WHEN abs(s.cumulative_mtm_nc) > 1 THEN round((s.cumulative_mtm_usd / s.cumulative_mtm_nc)::numeric, 6) END AS cum_ratio
+    FROM opera.recon_settle_snapshot s, d
+    WHERE s.tenant_id = :tenant AND s.business_unit = 'ORM' AND s.settlement_date = d.dt AND s.run_id = d.rid
+      AND s.maturity_date > s.settlement_date AND lower(s.netting_status) IN ('not_netted','partially_netted') AND COALESCE(s.group_type,'') <> 'FXD' AND abs(s.mtm_nc) > 1
+    ORDER BY s.trade_id
+    LIMIT 6000
+  ]]></sql>
+  <sql id="old-orm-divide" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-orm-divide"><![CDATA[
+    SELECT trade_id, settle_price, CASE WHEN abs(`mtm-nc`) > 1 THEN round(`mtm-usd` / `mtm-nc`, 6) END AS usd_ratio, CASE WHEN abs(`cumulative-mtm-nc`) > 1 THEN round(`cumulative-mtm-usd` / `cumulative-mtm-nc`, 6) END AS cum_ratio
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_orm
+    WHERE trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <compare id="cmp-orm-divide" source="old-orm-divide" target="new-orm-divide">
+    <key columns="trade_id"/>
+    <column name="product" ignore="true"/>
+    <column name="derivative_type" ignore="true"/>
+    <column name="netting_status" ignore="true"/>
+    <column name="settle_price" ignore="true"/>
+    <column name="usd_ratio" absTol="0.0001"/>
+    <column name="cum_ratio" absTol="0.0001"/>
+    <breakdown columns="product,derivative_type" top="20"/>
+    <breakdown columns="netting_status" top="5"/>
+  </compare>
+  <expect ref="cmp-orm-divide" matched="&gt;=1" reason="ORM netting divide population (live, not netted, maturity after settlement): trades found on both sides"/>
+  <expect ref="cmp-orm-divide" different="0" reason="ORM netting divide population (live, not netted, maturity after settlement): snapshot equals legacy"/>
+
+  <!-- ORM other live trades -->
+  <sql id="new-orm-live" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    WITH d AS (
+      SELECT p.settlement_date AS dt, p.published_run_id AS rid
+      FROM opera.recon_snapshot_pointer p
+      WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit = 'ORM'
+      ORDER BY p.settlement_date DESC LIMIT 1
+    )
+    SELECT s.trade_id, s.invenio_product_code AS product, lower(s.derivative_type) AS derivative_type, lower(s.netting_status) AS netting_status,
+           s.settle_price, CASE WHEN abs(s.mtm_nc) > 1 THEN round((s.mtm_usd / s.mtm_nc)::numeric, 6) END AS usd_ratio, CASE WHEN abs(s.cumulative_mtm_nc) > 1 THEN round((s.cumulative_mtm_usd / s.cumulative_mtm_nc)::numeric, 6) END AS cum_ratio
+    FROM opera.recon_settle_snapshot s, d
+    WHERE s.tenant_id = :tenant AND s.business_unit = 'ORM' AND s.settlement_date = d.dt AND s.run_id = d.rid
+      AND lower(s.deal_status) = 'live' AND NOT (s.maturity_date > s.settlement_date AND lower(s.netting_status) IN ('not_netted','partially_netted') AND COALESCE(s.group_type,'') <> 'FXD') AND abs(s.mtm_nc) > 1
+    ORDER BY s.trade_id
+    LIMIT 6000
+  ]]></sql>
+  <sql id="old-orm-live" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-orm-live"><![CDATA[
+    SELECT trade_id, settle_price, CASE WHEN abs(`mtm-nc`) > 1 THEN round(`mtm-usd` / `mtm-nc`, 6) END AS usd_ratio, CASE WHEN abs(`cumulative-mtm-nc`) > 1 THEN round(`cumulative-mtm-usd` / `cumulative-mtm-nc`, 6) END AS cum_ratio
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_orm
+    WHERE trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <compare id="cmp-orm-live" source="old-orm-live" target="new-orm-live">
+    <key columns="trade_id"/>
+    <column name="product" ignore="true"/>
+    <column name="derivative_type" ignore="true"/>
+    <column name="netting_status" ignore="true"/>
+    <column name="settle_price" ignore="true"/>
+    <column name="usd_ratio" absTol="0.0001"/>
+    <column name="cum_ratio" absTol="0.0001"/>
+    <breakdown columns="product,derivative_type" top="20"/>
+    <breakdown columns="netting_status" top="5"/>
+  </compare>
+  <expect ref="cmp-orm-live" matched="&gt;=1" reason="ORM other live trades: trades found on both sides"/>
+  <expect ref="cmp-orm-live" different="0" reason="ORM other live trades: snapshot equals legacy"/>
+
+  <!-- ORM dead trades with fixing done (thick rule and product list) -->
+  <sql id="new-orm-deadfix" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    WITH d AS (
+      SELECT p.settlement_date AS dt, p.published_run_id AS rid
+      FROM opera.recon_snapshot_pointer p
+      WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit = 'ORM'
+      ORDER BY p.settlement_date DESC LIMIT 1
+    )
+    SELECT s.trade_id, s.invenio_product_code AS product, lower(s.derivative_type) AS derivative_type, lower(s.netting_status) AS netting_status,
+           s.settle_price, CASE WHEN abs(s.mtm_nc) > 1 THEN round((s.mtm_usd / s.mtm_nc)::numeric, 6) END AS usd_ratio, CASE WHEN abs(s.cumulative_mtm_nc) > 1 THEN round((s.cumulative_mtm_usd / s.cumulative_mtm_nc)::numeric, 6) END AS cum_ratio
+    FROM opera.recon_settle_snapshot s, d
+    WHERE s.tenant_id = :tenant AND s.business_unit = 'ORM' AND s.settlement_date = d.dt AND s.run_id = d.rid
+      AND lower(s.deal_status) = 'dead' AND s.is_fixing_done = 1 AND abs(s.mtm_nc) > 1
+    ORDER BY s.trade_id
+    LIMIT 6000
+  ]]></sql>
+  <sql id="old-orm-deadfix" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-orm-deadfix"><![CDATA[
+    SELECT trade_id, settle_price, CASE WHEN abs(`mtm-nc`) > 1 THEN round(`mtm-usd` / `mtm-nc`, 6) END AS usd_ratio, CASE WHEN abs(`cumulative-mtm-nc`) > 1 THEN round(`cumulative-mtm-usd` / `cumulative-mtm-nc`, 6) END AS cum_ratio
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_orm
+    WHERE trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <compare id="cmp-orm-deadfix" source="old-orm-deadfix" target="new-orm-deadfix">
+    <key columns="trade_id"/>
+    <column name="product" ignore="true"/>
+    <column name="derivative_type" ignore="true"/>
+    <column name="netting_status" ignore="true"/>
+    <column name="settle_price" ignore="true"/>
+    <column name="usd_ratio" absTol="0.0001"/>
+    <column name="cum_ratio" absTol="0.0001"/>
+    <breakdown columns="product,derivative_type" top="20"/>
+    <breakdown columns="netting_status" top="5"/>
+  </compare>
+  <expect ref="cmp-orm-deadfix" matched="&gt;=1" reason="ORM dead trades with fixing done (thick rule and product list): trades found on both sides"/>
+  <expect ref="cmp-orm-deadfix" different="0" reason="ORM dead trades with fixing done (thick rule and product list): snapshot equals legacy"/>
+
+  <!-- ORM expired fx_vanilla and fx_amer options (expiry price) -->
+  <sql id="new-orm-expired" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    WITH d AS (
+      SELECT p.settlement_date AS dt, p.published_run_id AS rid
+      FROM opera.recon_snapshot_pointer p
+      WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit = 'ORM'
+      ORDER BY p.settlement_date DESC LIMIT 1
+    )
+    SELECT s.trade_id, s.invenio_product_code AS product, lower(s.derivative_type) AS derivative_type, lower(s.netting_status) AS netting_status,
+           s.settle_price, CASE WHEN abs(s.mtm_nc) > 1 THEN round((s.mtm_usd / s.mtm_nc)::numeric, 6) END AS usd_ratio, CASE WHEN abs(s.cumulative_mtm_nc) > 1 THEN round((s.cumulative_mtm_usd / s.cumulative_mtm_nc)::numeric, 6) END AS cum_ratio
+    FROM opera.recon_settle_snapshot s, d
+    WHERE s.tenant_id = :tenant AND s.business_unit = 'ORM' AND s.settlement_date = d.dt AND s.run_id = d.rid
+      AND (lower(s.derivative_type) LIKE 'fx_vanilla%' OR lower(s.derivative_type) LIKE 'fx_amer%') AND s.maturity_date < s.settlement_date
+    ORDER BY s.trade_id
+    LIMIT 6000
+  ]]></sql>
+  <sql id="old-orm-expired" db="mysql-oprdb02" timeout="900" fetchSize="5000" uses="n=new-orm-expired"><![CDATA[
+    SELECT trade_id, settle_price, CASE WHEN abs(`mtm-nc`) > 1 THEN round(`mtm-usd` / `mtm-nc`, 6) END AS usd_ratio, CASE WHEN abs(`cumulative-mtm-nc`) > 1 THEN round(`cumulative-mtm-usd` / `cumulative-mtm-nc`, 6) END AS cum_ratio
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_orm
+    WHERE trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <compare id="cmp-orm-expired" source="old-orm-expired" target="new-orm-expired">
+    <key columns="trade_id"/>
+    <column name="product" ignore="true"/>
+    <column name="derivative_type" ignore="true"/>
+    <column name="netting_status" ignore="true"/>
+    <column name="settle_price" absTol="0.000001"/>
+    <column name="usd_ratio" absTol="0.0001"/>
+    <column name="cum_ratio" absTol="0.0001"/>
+    <breakdown columns="product,derivative_type" top="20"/>
+    <breakdown columns="netting_status" top="5"/>
+  </compare>
+  <expect ref="cmp-orm-expired" matched="&gt;=1" reason="ORM expired fx_vanilla and fx_amer options (expiry price): trades found on both sides"/>
+  <expect ref="cmp-orm-expired" different="0" reason="ORM expired fx_vanilla and fx_amer options (expiry price): snapshot equals legacy"/>
+
+  <compress id="bundle" file="recon-fix-08-all-in-one-legacy-vs-dev.zip">
+    <include ref="cmp-cfs-divide"/><include ref="cmp-cfs-live"/><include ref="cmp-cfs-deadfix"/><include ref="cmp-cfs-expired"/><include ref="cmp-orm-divide"/><include ref="cmp-orm-live"/><include ref="cmp-orm-deadfix"/><include ref="cmp-orm-expired"/>
+  </compress>
+</rules>
