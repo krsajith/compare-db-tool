@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-fix-05-legacy-live-definitions">
+  <!--
+    What do the LIVE legacy MySQL views and procedure say today? Compare with the 24 Oct db-schema dump that the PG views and the settle builder were ported from. Read only, text only, no data rows.
+    Why: the live legacy cache differs from the dump in two places (product list for the single factor rule, factor used for mtm-usd on dead fixed trades).
+    If the live text differs from the dump, the dump is stale and the PG ports need the live rule.
+    Query views: for every legacy view that feeds recon (settle source view, p_and_g view, fx_nc_factor view, calculated settle price view) of CFS, ROV and ORM:
+      the full text (column view_definition) and flags saying whether the text mentions the product codes CM KO, CM CRD, CM RS, EG THE, the words fixing, fx_amer and fx_vanilla.
+    Query routines: the same for the month-end procedures (sp_helper_eod_monthend_report_cfs was not in the dump).
+    Reading it: flags give the quick answer, the text column gives the proof. Legacy datasource is mysql-oprdb02, schema dbsystemuat. No target database needed.
+  -->
+  <parameters>
+    <param name="schema" type="string" value="dbsystemuat"/>
+  </parameters>
+
+  <sql id="views" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT table_name AS view_name,
+           char_length(view_definition) AS text_length,
+           LOCATE('CM KO', view_definition) > 0 AS has_cm_ko,
+           LOCATE('CM CRD', view_definition) > 0 AS has_cm_crd,
+           LOCATE('CM RS', view_definition) > 0 AS has_cm_rs,
+           LOCATE('EG THE', view_definition) > 0 AS has_eg_the,
+           (char_length(view_definition) - char_length(REPLACE(LOWER(view_definition), 'is_fixing_done', ''))) / char_length('is_fixing_done') AS fixing_mentions,
+           LOCATE('fx_amer', LOWER(view_definition)) > 0 AS has_fx_amer,
+           LOCATE('fx_vanilla', LOWER(view_definition)) > 0 AS has_fx_vanilla,
+           view_definition
+    FROM information_schema.views
+    WHERE table_schema = :schema
+      AND table_name IN ('helper_settle_pricing_subportfoliovalues_view_cfs', 'helper_settle_pricing_subportfoliovalues_view_rov', 'helper_settle_pricing_subportfoliovalues_view_orm',
+                         'helper_settle_p_and_g_view_cfs', 'helper_settle_p_and_g_view_rov', 'helper_settle_p_and_g_view_orm',
+                         'fx_nc_factor_view_cfs', 'fx_nc_factor_view_rov', 'fx_nc_factor_view_orm',
+                         'helper_calculated_settle_price_view_cfs', 'helper_calculated_settle_price_view_rov', 'helper_calculated_settle_price_view_orm')
+    ORDER BY table_name
+  ]]></sql>
+  <expect ref="views" rows="&gt;=1" reason="the legacy views are readable in information_schema"/>
+
+  <sql id="routines" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT routine_name, char_length(routine_definition) AS text_length,
+           LOCATE('CM KO', routine_definition) > 0 AS has_cm_ko,
+           LOCATE('CM CRD', routine_definition) > 0 AS has_cm_crd,
+           LOCATE('CM RS', routine_definition) > 0 AS has_cm_rs,
+           LOCATE('EG THE', routine_definition) > 0 AS has_eg_the,
+           LOCATE('fx_amer', LOWER(routine_definition)) > 0 AS has_fx_amer,
+           LOCATE('fx_vanilla', LOWER(routine_definition)) > 0 AS has_fx_vanilla,
+           routine_definition
+    FROM information_schema.routines
+    WHERE routine_schema = :schema
+      AND routine_name IN ('sp_helper_eod_monthend_report_cfs', 'sp_helper_eod_monthend_report_rov', 'sp_helper_eod_monthend_report_orm', 'sp_all_recon_refresh')
+    ORDER BY routine_name
+  ]]></sql>
+  <expect ref="routines" rows="&gt;=1" reason="the month-end procedures are readable in information_schema"/>
+
+  <compress id="bundle" file="recon-fix-05-legacy-live-definitions.zip">
+    <include ref="views"/><include ref="routines"/>
+  </compress>
+</rules>
