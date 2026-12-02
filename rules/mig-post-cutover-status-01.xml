@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Read-only, any environment (2 Dec 2026). Where is the post-cutover build (run_after_cutover.ps1: 23 cache fill, 25/26 recon build)?
+     Use it after a cancelled or failed run, before starting it again. Changes nothing.
+       active      = statements running on this database right now (a cancelled psql can leave the DO block running on the server).
+                     If 25_recon_build is listed here, wait or stop it deliberately; a rerun would skip its BUs ("app is refreshing").
+       lal_per_bu  = latest_active_lot rows per BU (the cache fill, 23 step 1).
+       recon_ptr   = published recon snapshots per view type (25/26). 0 rows = nothing was committed.
+       recon_runs  = recon_refresh_run rows by status; a RUNNING row with no active statement is a leftover of a cancelled build.
+       no_pointer  = BUs with a valuation date and cache rows but no SETTLE_PRICING pointer = what 25 still has to build.
+     Run: compare.ps1 with rules rules\mig-post-cutover-status-01.xml and target-env postgres-uat. -->
+<rules name="mig-post-cutover-status-01">
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="active" db="target" export="full" timeout="300"><![CDATA[
+    SELECT a.pid, a.usename, a.state, a.wait_event_type, a.wait_event,
+           to_char(now() - a.xact_start, 'HH24:MI:SS') AS xact_age,
+           to_char(now() - a.query_start, 'HH24:MI:SS') AS query_age,
+           left(translate(a.query, chr(10) || chr(13) || chr(9), '   '), 160) AS query_start_text
+    FROM pg_stat_activity a
+    WHERE a.datname = current_database() AND a.pid <> pg_backend_pid() AND a.state <> 'idle'
+    ORDER BY a.xact_start NULLS LAST
+  ]]></sql>
+
+  <sql id="lal_per_bu" db="target" export="full" timeout="1800"><![CDATA[
+    SELECT l.business_unit, count(*) AS lal_rows
+    FROM opera.latest_active_lot l
+    WHERE l.tenant_id = :tenant
+    GROUP BY l.business_unit ORDER BY 1
+  ]]></sql>
+
+  <sql id="recon_ptr" db="target" export="full" timeout="300"><![CDATA[
+    SELECT p.view_type, count(*) AS pointers, count(DISTINCT p.business_unit) AS bus,
+           max(p.published_at)::text AS last_published
+    FROM opera.recon_snapshot_pointer p
+    WHERE p.tenant_id = :tenant
+    GROUP BY p.view_type ORDER BY 1
+  ]]></sql>
+
+  <sql id="recon_runs" db="target" export="full" timeout="300"><![CDATA[
+    SELECT r.view_type, r.status, count(*) AS runs, max(r.started_at)::text AS last_started
+    FROM opera.recon_refresh_run r
+    WHERE r.tenant_id = :tenant
+    GROUP BY r.view_type, r.status ORDER BY 1, 2
+  ]]></sql>
+
+  <sql id="no_pointer" db="target" export="full" timeout="600"><![CDATA[
+    SELECT v.business_unit, max(v.value_date)::text AS valuation_date
+    FROM opera.valuation_date_table v
+    WHERE v.tenant_id = :tenant AND v.business_unit IS NOT NULL
+      AND EXISTS (SELECT 1 FROM opera.latest_active_lot l WHERE l.tenant_id = v.tenant_id AND l.business_unit = v.business_unit)
+      AND NOT EXISTS (SELECT 1 FROM opera.recon_snapshot_pointer p
+                      WHERE p.tenant_id = v.tenant_id AND p.business_unit = v.business_unit AND p.view_type = 'SETTLE_PRICING')
+    GROUP BY v.business_unit ORDER BY 1
+  ]]></sql>
+
+  <compress id="bundle" file="mig-post-cutover-status-01.zip">
+    <include ref="active"/><include ref="lal_per_bu"/><include ref="recon_ptr"/><include ref="recon_runs"/><include ref="no_pointer"/>
+  </compress>
+</rules>
