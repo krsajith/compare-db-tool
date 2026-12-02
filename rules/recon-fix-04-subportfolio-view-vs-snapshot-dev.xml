@@ -35,7 +35,7 @@
   <sql id="view" db="target" timeout="900" fetchSize="5000" export="full" uses="n=snap"><![CDATA[
     SELECT v.trade_id, v.active_lots, v.settle_price, v.mtm_usd, v.cumulative_mtm_usd
     FROM opera.helper_settle_pricing_subportfoliovalues_view v
-    WHERE v.tenant_id = :tenant AND v.business_unit = :bu AND v.settlement_date = (SELECT max(p.settlement_date) FROM opera.recon_snapshot_pointer p WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit = :bu)
+    WHERE v.tenant_id = :tenant AND v.business_unit = :bu AND v.settlement_date IN (:n.settlement_date[])
       AND v.trade_id IN (:n.trade_id[])
   ]]></sql>
   <expect ref="view" rows="&gt;=1" reason="the view returns the same trades"/>
