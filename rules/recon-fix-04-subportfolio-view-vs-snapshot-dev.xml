@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-fix-04-subportfolio-view-vs-snapshot-dev">
+  <!--
+    Does helper_settle_pricing_subportfoliovalues_view agree with the settle snapshot it reads? Target database only (dev), no legacy. Read only.
+    The view recomputes mtm_usd and cumulative_mtm_usd from the snapshot's raw columns with its own formulas (no thick switch for dead fixed trades,
+    its own product list for the single factor rule). The snapshot holds the builder values (thick rule). If they differ for the same trade, two
+    reports show two different numbers for one trade. This rule lists those trades by product.
+    New side = recon_settle_snapshot, latest published run of :bu through the pointer, dead trades with the fixing done (first 6000 by trade id).
+    View side = the same trade ids in the view for the same settlement date. Differences are the finding, not an error.
+    Reading it: mtm_usd differs and cumulative_mtm_usd differs per product shows where the view's rule differs from the builder.
+    Run with the target-env flag set to postgres-dev. If the view side is slow, lower the LIMIT in the snap query.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+  </parameters>
+
+  <sql id="snap" db="target" timeout="900" fetchSize="5000" export="full"><![CDATA[
+    WITH d AS (
+      SELECT p.settlement_date AS dt, p.published_run_id AS rid
+      FROM opera.recon_snapshot_pointer p
+      WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit = :bu
+      ORDER BY p.settlement_date DESC LIMIT 1
+    )
+    SELECT s.trade_id, s.invenio_product_code AS product, lower(s.derivative_type) AS derivative_type, d.dt AS settlement_date,
+           s.active_lots, s.settle_price, s.mtm_usd, s.cumulative_mtm_usd
+    FROM opera.recon_settle_snapshot s, d
+    WHERE s.tenant_id = :tenant AND s.business_unit = :bu AND s.settlement_date = d.dt AND s.run_id = d.rid
+      AND s.is_fixing_done = 1 AND lower(s.deal_status) = 'dead'
+    ORDER BY s.trade_id
+    LIMIT 6000
+  ]]></sql>
+  <expect ref="snap" rows="&gt;=1" reason="dev snapshot has dead fixed rows"/>
+
+  <sql id="view" db="target" timeout="900" fetchSize="5000" export="full" uses="n=snap"><![CDATA[
+    SELECT v.trade_id, v.active_lots, v.settle_price, v.mtm_usd, v.cumulative_mtm_usd
+    FROM opera.helper_settle_pricing_subportfoliovalues_view v
+    WHERE v.tenant_id = :tenant AND v.business_unit = :bu AND v.settlement_date = (SELECT max(p.settlement_date) FROM opera.recon_snapshot_pointer p WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit = :bu)
+      AND v.trade_id IN (:n.trade_id[])
+  ]]></sql>
+  <expect ref="view" rows="&gt;=1" reason="the view returns the same trades"/>
+
+  <compare id="cmp-view" source="view" target="snap">
+    <key columns="trade_id"/>
+    <column name="product" ignore="true"/>
+    <column name="derivative_type" ignore="true"/>
+    <column name="settlement_date" ignore="true"/>
+    <column name="active_lots" absTol="0.000001"/>
+    <column name="settle_price" absTol="0.000001"/>
+    <column name="mtm_usd" absTol="0.01"/>
+    <column name="cumulative_mtm_usd" absTol="0.01"/>
+    <breakdown columns="product,derivative_type" top="30"/>
+  </compare>
+  <expect ref="cmp-view" matched="&gt;=1" reason="trades found in both the snapshot and the view"/>
+  <expect ref="cmp-view" duplicates="0" reason="one row per trade id on both sides"/>
+  <expect ref="cmp-view" different="0" reason="the view equals the snapshot for dead fixed trades (a difference is the duplicated rule)"/>
+
+  <compress id="bundle" file="recon-fix-04-subportfolio-view-vs-snapshot-dev.zip">
+    <include ref="snap"/><include ref="view"/><include ref="cmp-view"/>
+  </compress>
+</rules>
