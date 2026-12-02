@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-fix-02-thick-effect-dev">
+  <!--
+    What does the thick FX rule change in the published settle snapshot? Read only, target database only (use dev), no legacy needed.
+    Legacy formulas (MySQL helper_settle_pricing_subportfoliovalues_view_cfs, rov), applied to the snapshot's own columns:
+      mtm-usd        = (settle_price - current_premium)  * active_lots * mult_factor * nc_factor * fx_nc_factor   (no fixing special case)
+      realised (dead) = same as mtm-usd
+      cumulative-usd = (settle_price - original_premium) * active_lots * mult_factor * factor, where factor is
+                        dead CS_FUTURE with fixing done               : fx_nc_factor only
+                        live future with fixing done                  : nc_factor only
+                        dead future, fixing done, BU CFS or ROV, invenio product CM KO, CM CRD, EG THE : fx_nc_factor only
+                        otherwise                                      : nc_factor * fx_nc_factor
+    The snapshot (builder v6) applies the thick rule to mtm_usd and realised_mtm_usd and a different product list (CM KO, CM RS) to cumulative_mtm_usd.
+    Each row of the result is one product and status group among rows with is_fixing_done = 1: how many rows differ from the legacy formula and the USD amount.
+    The price is taken from the snapshot, so price differences do not show here, only the factor rules.
+    Query 1 lists the published settle snapshots (business unit and date) so you can see what dev holds. Query 2 uses the latest published date of the BU in :bu.
+    Not covered: the netting divide (legacy divides by fx_nc_factor for not netted trades), see recon-fix-01.
+    Run with the target-env flag set to postgres-dev.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+  </parameters>
+
+  <sql id="published" db="target" timeout="300" export="full"><![CDATA[
+    SELECT p.business_unit, p.settlement_date, p.published_at, p.published_run_id
+    FROM opera.recon_snapshot_pointer p
+    WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING'
+    ORDER BY p.business_unit, p.settlement_date DESC
+    LIMIT 60
+  ]]></sql>
+  <expect ref="published" rows="&gt;=1" reason="dev must hold at least one published settle snapshot"/>
+
+  <sql id="thick-effect" db="target" timeout="900" export="full"><![CDATA[
+    WITH d AS (
+      SELECT max(settlement_date) AS dt
+      FROM opera.helper_settle_p_and_g_view_cache_table
+      WHERE tenant_id = :tenant AND business_unit = :bu
+    ), r AS (
+      SELECT s.settlement_date, s.invenio_product_code, lower(s.derivative_type) AS dtype, lower(s.deal_status) AS status,
+             s.mtm_usd, s.cumulative_mtm_usd, s.realised_mtm_usd,
+             (s.settle_price - s.current_premium) * s.active_lots * s.mult_factor * s.nc_factor * s.fx_nc_factor AS legacy_mtm,
+             (s.settle_price - s.original_premium) * s.active_lots * s.mult_factor *
+               CASE WHEN lower(s.deal_status) = 'dead' AND upper(s.derivative_type) = 'CS_FUTURE' THEN s.fx_nc_factor
+                    WHEN lower(s.deal_status) = 'live' AND lower(s.derivative_type) = 'future' THEN s.nc_factor
+                    WHEN lower(s.deal_status) = 'dead' AND lower(s.derivative_type) = 'future'
+                         AND upper(:bu) IN ('CFS','ROV') AND s.invenio_product_code IN ('CM KO','CM CRD','EG THE') THEN s.fx_nc_factor
+                    ELSE s.nc_factor * s.fx_nc_factor END AS legacy_cum,
+             CASE WHEN lower(s.deal_status) = 'dead' THEN (s.settle_price - s.current_premium) * s.active_lots * s.mult_factor * s.nc_factor * s.fx_nc_factor ELSE 0 END AS legacy_real
+      FROM opera.helper_settle_p_and_g_view_cache_table s, d
+      WHERE s.tenant_id = :tenant AND s.business_unit = :bu AND s.settlement_date = d.dt AND s.is_fixing_done = 1
+    )
+    SELECT max(settlement_date) AS settlement_date, invenio_product_code, dtype, status, count(*) AS fixed_rows,
+           count(*) FILTER (WHERE abs(COALESCE(mtm_usd,0) - COALESCE(legacy_mtm,0)) > 0.01) AS mtm_differs,
+           count(*) FILTER (WHERE abs(COALESCE(realised_mtm_usd,0) - COALESCE(legacy_real,0)) > 0.01) AS realised_differs,
+           count(*) FILTER (WHERE abs(COALESCE(cumulative_mtm_usd,0) - COALESCE(legacy_cum,0)) > 0.01) AS cumulative_differs,
+           round(sum(COALESCE(mtm_usd,0))::numeric, 2) AS sum_mtm_new,
+           round(sum(COALESCE(legacy_mtm,0))::numeric, 2) AS sum_mtm_legacy_formula,
+           round(sum(COALESCE(realised_mtm_usd,0))::numeric, 2) AS sum_realised_new,
+           round(sum(COALESCE(legacy_real,0))::numeric, 2) AS sum_realised_legacy_formula,
+           round(sum(COALESCE(cumulative_mtm_usd,0))::numeric, 2) AS sum_cum_new,
+           round(sum(COALESCE(legacy_cum,0))::numeric, 2) AS sum_cum_legacy_formula
+    FROM r
+    GROUP BY invenio_product_code, dtype, status
+    ORDER BY count(*) FILTER (WHERE abs(COALESCE(mtm_usd,0) - COALESCE(legacy_mtm,0)) > 0.01) DESC, count(*) DESC
+    LIMIT 200
+  ]]></sql>
+  <expect ref="thick-effect" rows="&gt;=1" reason="the chosen business unit has fixing-done rows in its latest published snapshot"/>
+
+  <compress id="bundle" file="recon-fix-02-thick-effect-dev.zip">
+    <include ref="published"/><include ref="thick-effect"/>
+  </compress>
+</rules>
