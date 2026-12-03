@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-fix-10-verify-pr354-dev">
+  <!-- PR 354 self check, no legacy. Newest published CFS and ORM settle snapshot against the previous completed run of the same date.
+       summary: counts per BU. problems: up to 20 samples per kind and BU, expected none. Read only. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+  <sql id="summary" db="target" timeout="3600" export="full"><![CDATA[
+WITH nr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid, settlement_date AS dt
+  FROM recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('CFS','ORM')
+  ORDER BY business_unit, settlement_date DESC
+), runs AS (
+  SELECT nr.*, (SELECT r.uuid FROM recon_refresh_run r
+                WHERE r.tenant_id = :tenant AND r.business_unit = nr.bu AND r.view_type = 'SETTLE_PRICING'
+                  AND r.resolved_settlement_date = nr.dt AND r.status = 'COMPLETED' AND r.uuid <> nr.rid
+                ORDER BY r.completed_at DESC LIMIT 1) AS old_rid
+  FROM nr
+), n AS (
+  SELECT s.*, runs.bu FROM runs JOIN recon_settle_snapshot s ON s.run_id = runs.rid AND s.tenant_id = :tenant
+), o AS (
+  SELECT s.*, runs.bu FROM runs JOIN recon_settle_snapshot s ON s.run_id = runs.old_rid AND s.tenant_id = :tenant
+), v AS (
+SELECT n.bu, n.trade_id, n.security_id, n.derivative_type,
+  (o.trade_id IS NULL) AS no_old,
+  (n.value_date > n.maturity_date AND (lower(n.derivative_type) IN ('fx_vanilla_call','fx_vanilla_put')
+     OR lower(n.derivative_type) ~ '^fx_amer_(down|up)_(in|out)_(call|put)$')) AS expired,
+  COALESCE(n.maturity_date > n.settlement_date AND lower(n.netting_status) IN ('not_netted','partially_netted')
+     AND COALESCE(n.group_type,'') <> 'FXD', false) AS divide,
+  (n.bu = 'ORM' AND lower(n.deal_status) = 'dead' AND COALESCE(n.is_fixing_done,0) = 1) AS orm_deadfix,
+  n.settle_price::float8 AS new_price, o.settle_price::float8 AS old_price, x.last_price::float8 AS expiry_price,
+  COALESCE(NULLIF(n.fx_nc_factor,0),1)::float8 AS fx,
+  n.mtm_usd::float8 AS new_usd, o.mtm_usd::float8 AS old_usd,
+  n.cumulative_mtm_usd::float8 AS new_cum, o.cumulative_mtm_usd::float8 AS old_cum,
+  (n.mtm_nc IS DISTINCT FROM o.mtm_nc OR n.realised_mtm_usd IS DISTINCT FROM o.realised_mtm_usd
+     OR n.unrealised_mtm_usd IS DISTINCT FROM o.unrealised_mtm_usd) AS other_cols_changed
+FROM n
+LEFT JOIN o ON o.bu = n.bu AND o.trade_id = n.trade_id AND o.security_id IS NOT DISTINCT FROM n.security_id
+LEFT JOIN futures_price_table x ON x.tenant_id = :tenant AND x.underlying_id = n.security_id AND x.value_date = n.maturity_date
+), c AS (
+  SELECT v.*,
+    new_price IS NOT DISTINCT FROM old_price OR abs(new_price - old_price) <= 1e-9 * greatest(1, abs(old_price)) AS same_price,
+    abs(new_usd - old_usd / CASE WHEN divide THEN fx ELSE 1 END) <= greatest(0.01, 1e-7 * abs(new_usd)) AS usd_ok,
+    abs(new_cum - old_cum / CASE WHEN divide THEN fx ELSE 1 END) <= greatest(0.01, 1e-7 * abs(new_cum)) AS cum_ok,
+    expired AND ((new_price IS NULL) <> (expiry_price IS NULL)
+      OR COALESCE(abs(new_price - expiry_price) > 1e-9 * greatest(1, abs(expiry_price)), false)) AS expired_wrong
+  FROM v
+)
+SELECT bu, count(*) AS rows,
+  count(*) FILTER (WHERE no_old) AS no_old_row,
+  count(*) FILTER (WHERE expired) AS expired,
+  count(*) FILTER (WHERE expired AND expiry_price IS NULL) AS expired_no_price_row,
+  count(*) FILTER (WHERE expired_wrong) AS expired_bad,
+  count(*) FILTER (WHERE NOT expired AND NOT no_old AND same_price IS NOT TRUE) AS price_changed,
+  count(*) FILTER (WHERE divide) AS divide_rows,
+  count(*) FILTER (WHERE divide AND same_price AND NOT orm_deadfix AND (usd_ok IS FALSE OR cum_ok IS FALSE)) AS divide_bad,
+  count(*) FILTER (WHERE NOT divide AND same_price AND NOT orm_deadfix AND (usd_ok IS FALSE OR cum_ok IS FALSE)) AS usd_changed,
+  count(*) FILTER (WHERE same_price AND NOT orm_deadfix AND NOT no_old AND other_cols_changed) AS other_changed,
+  count(*) FILTER (WHERE orm_deadfix) AS orm_deadfix_rows,
+  count(*) FILTER (WHERE orm_deadfix AND (usd_ok IS FALSE OR cum_ok IS FALSE)) AS orm_deadfix_moved
+FROM c GROUP BY bu ORDER BY bu
+  ]]></sql>
+  <sql id="problems" db="target" timeout="3600" export="full"><![CDATA[
+WITH nr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid, settlement_date AS dt
+  FROM recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('CFS','ORM')
+  ORDER BY business_unit, settlement_date DESC
+), runs AS (
+  SELECT nr.*, (SELECT r.uuid FROM recon_refresh_run r
+                WHERE r.tenant_id = :tenant AND r.business_unit = nr.bu AND r.view_type = 'SETTLE_PRICING'
+                  AND r.resolved_settlement_date = nr.dt AND r.status = 'COMPLETED' AND r.uuid <> nr.rid
+                ORDER BY r.completed_at DESC LIMIT 1) AS old_rid
+  FROM nr
+), n AS (
+  SELECT s.*, runs.bu FROM runs JOIN recon_settle_snapshot s ON s.run_id = runs.rid AND s.tenant_id = :tenant
+), o AS (
+  SELECT s.*, runs.bu FROM runs JOIN recon_settle_snapshot s ON s.run_id = runs.old_rid AND s.tenant_id = :tenant
+), v AS (
+SELECT n.bu, n.trade_id, n.security_id, n.derivative_type,
+  (o.trade_id IS NULL) AS no_old,
+  (n.value_date > n.maturity_date AND (lower(n.derivative_type) IN ('fx_vanilla_call','fx_vanilla_put')
+     OR lower(n.derivative_type) ~ '^fx_amer_(down|up)_(in|out)_(call|put)$')) AS expired,
+  COALESCE(n.maturity_date > n.settlement_date AND lower(n.netting_status) IN ('not_netted','partially_netted')
+     AND COALESCE(n.group_type,'') <> 'FXD', false) AS divide,
+  (n.bu = 'ORM' AND lower(n.deal_status) = 'dead' AND COALESCE(n.is_fixing_done,0) = 1) AS orm_deadfix,
+  n.settle_price::float8 AS new_price, o.settle_price::float8 AS old_price, x.last_price::float8 AS expiry_price,
+  COALESCE(NULLIF(n.fx_nc_factor,0),1)::float8 AS fx,
+  n.mtm_usd::float8 AS new_usd, o.mtm_usd::float8 AS old_usd,
+  n.cumulative_mtm_usd::float8 AS new_cum, o.cumulative_mtm_usd::float8 AS old_cum,
+  (n.mtm_nc IS DISTINCT FROM o.mtm_nc OR n.realised_mtm_usd IS DISTINCT FROM o.realised_mtm_usd
+     OR n.unrealised_mtm_usd IS DISTINCT FROM o.unrealised_mtm_usd) AS other_cols_changed
+FROM n
+LEFT JOIN o ON o.bu = n.bu AND o.trade_id = n.trade_id AND o.security_id IS NOT DISTINCT FROM n.security_id
+LEFT JOIN futures_price_table x ON x.tenant_id = :tenant AND x.underlying_id = n.security_id AND x.value_date = n.maturity_date
+), c AS (
+  SELECT v.*,
+    new_price IS NOT DISTINCT FROM old_price OR abs(new_price - old_price) <= 1e-9 * greatest(1, abs(old_price)) AS same_price,
+    abs(new_usd - old_usd / CASE WHEN divide THEN fx ELSE 1 END) <= greatest(0.01, 1e-7 * abs(new_usd)) AS usd_ok,
+    abs(new_cum - old_cum / CASE WHEN divide THEN fx ELSE 1 END) <= greatest(0.01, 1e-7 * abs(new_cum)) AS cum_ok,
+    expired AND ((new_price IS NULL) <> (expiry_price IS NULL)
+      OR COALESCE(abs(new_price - expiry_price) > 1e-9 * greatest(1, abs(expiry_price)), false)) AS expired_wrong
+  FROM v
+)
+SELECT * FROM (
+  SELECT k.kind, c.bu, c.trade_id, c.derivative_type, c.old_price, c.new_price, c.expiry_price, c.fx, c.divide, c.old_usd, c.new_usd, c.old_cum, c.new_cum,
+         row_number() OVER (PARTITION BY k.kind, c.bu ORDER BY c.trade_id) AS rn
+  FROM c CROSS JOIN LATERAL (VALUES
+    ('no_old_row', c.no_old),
+    ('expired_price', c.expired_wrong),
+    ('price_changed', NOT c.expired AND NOT c.no_old AND c.same_price IS NOT TRUE),
+    ('usd_or_cum', c.same_price AND NOT c.orm_deadfix AND (c.usd_ok IS FALSE OR c.cum_ok IS FALSE)),
+    ('other_columns', c.same_price AND NOT c.orm_deadfix AND NOT c.no_old AND c.other_cols_changed)
+  ) k(kind, hit)
+  WHERE k.hit
+) s WHERE rn <= 20 ORDER BY kind, bu, rn
+  ]]></sql>
+  <expect ref="summary" rows="2" reason="one row for CFS and one for ORM, so the check did not pass on empty data"/>
+  <expect ref="problems" rows="0" reason="expired price follows the expiry row, divide applied, nothing else moved"/>
+  <compress id="bundle" file="recon-fix-10-verify-pr354-dev.zip"><include ref="summary"/><include ref="problems"/></compress>
+</rules>
