@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="settle-vols-02-timed-plans">
+  <!--
+    Question: where does the settlement vols read spend its time, and does a lateral lookup of the underlying settle value fix it?
+    Executes both statements (EXPLAIN ANALYZE, read only, rolled back). Run after settle-vols-01, outside busy hours:
+    plan-current can run until its 600 s timeout, and a timeout there is itself a result.
+      plan-fix      same joins and filters on base tables, underlying joined with LATERAL and OFFSET 0 (forces an index lookup)
+      plan-current  the application read of the view as it is deployed
+    plan-fix covers the first view branch for BUs without the deal restriction (for example CFS CTO ORM OSG RMC ROV).
+    It measures speed only; it does not prove that both return the same rows.
+    Parameters: tenant, bu (upper case).
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+  </parameters>
+
+  <explain id="plan-fix" db="target" timeout="120"><![CDATA[
+    SELECT DISTINCT s.vol1_id, u.settle_value, s.strike, lower(s.derivative_type) AS opt_type, s.maturity_date,
+           sp.settlement_price, vdt.value_date, s.product_code
+    FROM opera.security_info_table s
+    JOIN opera.valuation_date_table vdt ON vdt.tenant_id = s.tenant_id AND vdt.business_unit = s.business_unit
+    LEFT JOIN opera.settlement_price_table sp
+           ON sp.tenant_id = s.tenant_id AND sp.security_id = s.security_id AND sp.value_date = vdt.value_date
+    LEFT JOIN LATERAL (
+           SELECT x.settle_value FROM opera.underlying_settle_value_table x
+           WHERE x.tenant_id = s.tenant_id AND x.underlying_id = s.underlying1_id AND x.value_date = vdt.value_date
+           OFFSET 0) u ON true
+    WHERE s.tenant_id = :tenant AND upper(s.business_unit) = :bu
+      AND lower(s.derivative_type) LIKE 'vanilla%' AND lower(s.settlement_source) = 'exchange_traded'
+      AND vdt.settlement_date <= s.maturity_date
+  ]]></explain>
+
+  <explain id="plan-current" db="target" timeout="600"><![CDATA[
+    SELECT vol1_id, product_code, p1_settleprice, strike, settlement_price, opt_type, value_date, maturity, rf_rate1
+    FROM opera.helper_calculate_settle_vols_view
+    WHERE UPPER(bu) = UPPER(:bu) AND tenant_id = :tenant
+  ]]></explain>
+
+  <expect ref="plan-fix" max-ms="30000" reason="the lateral form is fast enough for a screen action"/>
+  <expect ref="plan-fix" no-seq-scan="underlying_settle_value_table" reason="the underlying value is looked up by index"/>
+  <expect ref="plan-current" max-ms="30000" reason="the deployed view answers the application read in time"/>
+
+  <compress id="bundle" file="settle-vols-02-timed-plans.zip">
+    <include ref="plan-fix"/><include ref="plan-current"/>
+  </compress>
+</rules>

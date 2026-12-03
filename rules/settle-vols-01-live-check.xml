@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="settle-vols-01-live-check">
+  <!--
+    Question: why does POST vol/calculate-settlement-vols stall on one environment and not on another?
+    Run on BOTH environments, once WHILE the request is hanging. Takes seconds: the view is never executed. Read only.
+    The calculation engine reads helper_calculate_settle_vols_view for the whole BU and filters vol ids afterwards.
+      sessions     is the read active or blocked, and by whom (wait_event_type Lock means blocked, not a plan problem)
+      driver-rows  securities that drive the view for this BU; the bad plan costs about the same time for each of them
+      server       version and planner settings that can differ between environments
+      stats        table sizes and last analyze
+      indexes      indexes on the underlying settle value table
+      plan-app     plan only of the application read; look for Materialize over a Seq Scan on underlying_settle_value_table
+    Parameters: tenant, bu (upper case; BUs other than pg7 and pg8).
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+  </parameters>
+
+  <sql id="sessions" db="target" timeout="60" export="full"><![CDATA[
+    SELECT pid, usename, state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blocked_by,
+           round(extract(epoch FROM (now() - query_start))) AS query_seconds,
+           left(query, 160) AS query_start_text
+    FROM pg_stat_activity
+    WHERE datname = current_database() AND pid <> pg_backend_pid()
+      AND (query ILIKE '%helper_calculate_settle_vols_view%' OR cardinality(pg_blocking_pids(pid)) > 0)
+    ORDER BY query_start
+    LIMIT 50
+  ]]></sql>
+
+  <sql id="driver-rows" db="target" timeout="120" export="full"><![CDATA[
+    SELECT vdt.value_date, vdt.settlement_date, count(*) AS driver_rows, count(DISTINCT s.vol1_id) AS vol_ids,
+           count(DISTINCT s.underlying1_id) AS underlyings
+    FROM opera.security_info_table s
+    JOIN opera.valuation_date_table vdt ON vdt.tenant_id = s.tenant_id AND vdt.business_unit = s.business_unit
+    WHERE s.tenant_id = :tenant AND upper(s.business_unit) = :bu
+      AND lower(s.derivative_type) LIKE 'vanilla%' AND lower(s.settlement_source) = 'exchange_traded'
+      AND vdt.settlement_date <= s.maturity_date
+    GROUP BY vdt.value_date, vdt.settlement_date
+  ]]></sql>
+
+  <sql id="server" db="target" timeout="60" export="full"><![CDATA[
+    SELECT current_database() AS db, inet_server_addr()::text AS server, version() AS version,
+           current_setting('random_page_cost') AS random_page_cost, current_setting('work_mem') AS work_mem,
+           current_setting('effective_cache_size') AS effective_cache_size, current_setting('statement_timeout') AS statement_timeout
+  ]]></sql>
+
+  <sql id="stats" db="target" timeout="60" export="full"><![CDATA[
+    SELECT relname, n_live_tup, n_dead_tup, last_analyze, last_autoanalyze
+    FROM pg_stat_user_tables
+    WHERE schemaname = 'opera'
+      AND relname IN ('security_info_table', 'underlying_settle_value_table', 'settlement_price_table', 'valuation_date_table')
+    ORDER BY relname
+  ]]></sql>
+
+  <sql id="indexes" db="target" timeout="60" export="full"><![CDATA[
+    SELECT indexname, indexdef FROM pg_indexes
+    WHERE schemaname = 'opera' AND tablename = 'underlying_settle_value_table'
+    ORDER BY indexname
+  ]]></sql>
+
+  <explain id="plan-app" db="target" analyze="false" timeout="60"><![CDATA[
+    SELECT vol1_id, product_code, p1_settleprice, strike, settlement_price, opt_type, value_date, maturity, rf_rate1
+    FROM opera.helper_calculate_settle_vols_view
+    WHERE UPPER(bu) = UPPER(:bu) AND tenant_id = :tenant
+  ]]></explain>
+
+  <expect expr="#size(#rows('sessions').?[wait_event_type == 'Lock']) == 0" reason="no session is waiting on a lock"/>
+  <expect expr="#size(#rows('driver-rows')) > 0" reason="the BU has a valuation date and options to price"/>
+
+  <compress id="bundle" file="settle-vols-01-live-check.zip">
+    <include ref="sessions"/><include ref="driver-rows"/><include ref="server"/><include ref="stats"/><include ref="indexes"/><include ref="plan-app"/>
+  </compress>
+</rules>
