@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="settle-vols-04-view-parity">
+  <!--
+    Question: does the V5 form of helper_calculate_settle_vols_view (lateral lookups) return exactly the rows of the deployed view?
+    Run BEFORE the V5 deploy (after it both sides are the same view). Read only. The new side is the text of
+    helper_calculate_settle_vols_view_v5.sql in transaction-core, inlined. All business units of the tenant.
+    Run it with session setting enable_seqscan off, so the old view uses index lookups and finishes quickly.
+      by-bu  rows per business unit on each side, and rows present on one side only (duplicates counted)
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="by-bu" db="target" timeout="900" export="full"><![CDATA[
+    WITH o AS MATERIALIZED (
+      SELECT * FROM opera.helper_calculate_settle_vols_view WHERE tenant_id = :tenant
+    ), n AS MATERIALIZED (
+      SELECT * FROM (
+    SELECT DISTINCT
+        s.vol1_id,
+        u.settle_value                  AS p1_settleprice,
+        s.strike,
+        LOWER(s.derivative_type)        AS opt_type,
+        s.maturity_date                 AS maturity,
+        sp.settlement_price,
+        vdt.value_date,
+        CASE WHEN LOWER(s.business_unit) IN ('bkr', 'ebo', 'gpc', 'grn', 'og2', 'ogp',
+                                             'rba', 'rbc', 'stg', 'tsy', 'usg')
+                 THEN CAST(TRIM(LEFT(s.vol1_id, LENGTH(s.vol1_id) - 8)) AS VARCHAR(255))
+             ELSE s.product_code END    AS product_code,
+        NULL::float8                    AS rf_rate1,
+        NULL::float8                    AS p1_div_yield,
+        s.business_unit                 AS bu,
+        s.tenant_id
+    FROM opera.security_info_table s
+             JOIN opera.valuation_date_table vdt
+                  ON vdt.business_unit = s.business_unit
+                      AND vdt.tenant_id = s.tenant_id
+        LEFT JOIN LATERAL (SELECT x.settlement_price
+                           FROM opera.settlement_price_table x
+                           WHERE x.tenant_id = s.tenant_id
+                             AND x.security_id = s.security_id
+                             AND x.value_date = vdt.value_date
+                           OFFSET 0) sp ON true
+        LEFT JOIN LATERAL (SELECT x.settle_value
+                           FROM opera.underlying_settle_value_table x
+                           WHERE x.tenant_id = s.tenant_id
+                             AND x.underlying_id = s.underlying1_id
+                             AND x.value_date = vdt.value_date
+                           OFFSET 0) u ON true
+    WHERE LOWER(s.derivative_type) LIKE 'vanilla%'
+      AND LOWER(s.settlement_source) = 'exchange_traded'
+      AND vdt.settlement_date <= s.maturity_date
+      AND LOWER(s.business_unit) NOT IN ('pg7', 'pg8')
+      AND ( LOWER(s.business_unit) NOT IN ('bkr', 'ebo', 'gpc', 'grn', 'og2', 'ogp',
+                                           'rba', 'rbc', 'stg', 'tsy', 'usg')
+        OR EXISTS ( SELECT 1
+                    FROM opera.helper_security_info_view h
+                    WHERE h.security_id = s.security_id
+                      AND h.business_unit = s.business_unit
+                      AND h.tenant_id = s.tenant_id ) )
+    
+    UNION ALL
+    
+    SELECT DISTINCT
+        s.vol1_id,
+        u.settle_value                  AS p1_settleprice,
+        s.strike,
+        LOWER(s.derivative_type)        AS opt_type,
+        s.maturity_date                 AS maturity,
+        sp.settlement_price,
+        vdt.value_date,
+        s.product_code,
+        u.risk_free_rate                AS rf_rate1,
+        u.div_yield                     AS p1_div_yield,
+        s.business_unit                 AS bu,
+        s.tenant_id
+    FROM opera.security_info_table s
+             JOIN opera.valuation_date_table vdt
+                  ON vdt.business_unit = s.business_unit
+                      AND vdt.tenant_id = s.tenant_id
+        LEFT JOIN LATERAL (SELECT x.settlement_price
+                           FROM opera.settlement_price_table x
+                           WHERE x.tenant_id = s.tenant_id
+                             AND x.security_id = s.security_id
+                             AND x.value_date = vdt.value_date
+                           OFFSET 0) sp ON true
+        LEFT JOIN LATERAL (SELECT x.settle_value, x.risk_free_rate, x.div_yield
+                           FROM opera.underlying_settle_value_table x
+                           WHERE x.tenant_id = s.tenant_id
+                             AND x.underlying_id = s.underlying1_id
+                             AND x.value_date = vdt.value_date
+                           OFFSET 0) u ON true
+    WHERE LOWER(s.derivative_type) IN ('equity_call', 'equity_put', 'vanilla_call', 'vanilla_put')
+      AND LOWER(s.settlement_source) = 'exchange_traded'
+      AND vdt.settlement_date <= s.maturity_date
+      AND LOWER(s.business_unit) IN ('pg7', 'pg8')
+      ) c WHERE c.tenant_id = :tenant
+    ), t AS (
+      SELECT bu, 'old_rows' AS k FROM o
+      UNION ALL SELECT bu, 'new_rows' FROM n
+      UNION ALL SELECT bu, 'only_old' FROM (SELECT * FROM o EXCEPT ALL SELECT * FROM n) a
+      UNION ALL SELECT bu, 'only_new' FROM (SELECT * FROM n EXCEPT ALL SELECT * FROM o) b
+    )
+    SELECT bu,
+           count(*) FILTER (WHERE k = 'old_rows') AS old_rows,
+           count(*) FILTER (WHERE k = 'new_rows') AS new_rows,
+           count(*) FILTER (WHERE k = 'only_old') AS only_old,
+           count(*) FILTER (WHERE k = 'only_new') AS only_new
+    FROM t
+    GROUP BY bu
+    ORDER BY bu
+  ]]></sql>
+
+  <expect expr="#size(#rows('by-bu')) &gt; 0" reason="there are rows to compare"/>
+  <expect expr="#size(#rows('by-bu').?[only_old != 0 or only_new != 0 or old_rows != new_rows]) == 0" reason="old and new return the same rows for every business unit"/>
+
+  <compress id="bundle" file="settle-vols-04-view-parity.zip"><include ref="by-bu"/></compress>
+</rules>
