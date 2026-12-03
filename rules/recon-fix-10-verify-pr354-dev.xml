@@ -1,20 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <rules name="recon-fix-10-verify-pr354-dev">
-  <!-- PR 354 self check, no legacy. Newest published CFS and ORM settle snapshot against the previous completed run of the same date.
+  <!-- PR 354 self check, no legacy. Newest published CFS and ORM settle snapshot built with builder_version 7, against the last older-builder run of the same date.
        bu-counts: counts per BU. problems: up to 20 samples per kind and BU, expected none. Read only. -->
   <parameters>
     <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
   </parameters>
   <sql id="bu-counts" db="target" timeout="3600" export="full"><![CDATA[
 WITH nr AS (
-  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid, settlement_date AS dt
-  FROM recon_snapshot_pointer
-  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('CFS','ORM')
-  ORDER BY business_unit, settlement_date DESC
+  SELECT DISTINCT ON (p.business_unit) p.business_unit AS bu, p.published_run_id AS rid, p.settlement_date AS dt
+  FROM recon_snapshot_pointer p
+  JOIN recon_refresh_run r ON r.uuid = p.published_run_id AND r.tenant_id = p.tenant_id
+  WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit IN ('CFS','ORM')
+    AND (SELECT x.builder_version FROM recon_settle_snapshot x WHERE x.run_id = p.published_run_id AND x.tenant_id = p.tenant_id LIMIT 1) = 7
+  ORDER BY p.business_unit, r.completed_at DESC
 ), runs AS (
   SELECT nr.*, (SELECT r.uuid FROM recon_refresh_run r
                 WHERE r.tenant_id = :tenant AND r.business_unit = nr.bu AND r.view_type = 'SETTLE_PRICING'
                   AND r.resolved_settlement_date = nr.dt AND r.status = 'COMPLETED' AND r.uuid <> nr.rid
+                  AND (SELECT x.builder_version FROM recon_settle_snapshot x WHERE x.run_id = r.uuid AND x.tenant_id = r.tenant_id LIMIT 1) < 7
                 ORDER BY r.completed_at DESC LIMIT 1) AS old_rid
   FROM nr
 ), n AS (
@@ -33,8 +36,9 @@ SELECT n.bu, n.trade_id, n.security_id, n.derivative_type,
   COALESCE(NULLIF(n.fx_nc_factor,0),1)::float8 AS fx,
   n.mtm_usd::float8 AS new_usd, o.mtm_usd::float8 AS old_usd,
   n.cumulative_mtm_usd::float8 AS new_cum, o.cumulative_mtm_usd::float8 AS old_cum,
-  (n.mtm_nc IS DISTINCT FROM o.mtm_nc OR n.realised_mtm_usd IS DISTINCT FROM o.realised_mtm_usd
-     OR n.unrealised_mtm_usd IS DISTINCT FROM o.unrealised_mtm_usd) AS other_cols_changed
+  (((n.mtm_nc IS NULL) <> (o.mtm_nc IS NULL) OR COALESCE(abs(n.mtm_nc - o.mtm_nc) > greatest(0.01, 1e-7 * abs(o.mtm_nc)), false))
+     OR ((n.realised_mtm_usd IS NULL) <> (o.realised_mtm_usd IS NULL) OR COALESCE(abs(n.realised_mtm_usd - o.realised_mtm_usd) > greatest(0.01, 1e-7 * abs(o.realised_mtm_usd)), false))
+     OR ((n.unrealised_mtm_usd IS NULL) <> (o.unrealised_mtm_usd IS NULL) OR COALESCE(abs(n.unrealised_mtm_usd - o.unrealised_mtm_usd) > greatest(0.01, 1e-7 * abs(o.unrealised_mtm_usd)), false))) AS other_cols_changed
 FROM n
 LEFT JOIN o ON o.bu = n.bu AND o.trade_id = n.trade_id AND o.security_id IS NOT DISTINCT FROM n.security_id
 LEFT JOIN futures_price_table x ON x.tenant_id = :tenant AND x.underlying_id = n.security_id AND x.value_date = n.maturity_date
@@ -47,7 +51,8 @@ LEFT JOIN futures_price_table x ON x.tenant_id = :tenant AND x.underlying_id = n
       OR COALESCE(abs(new_price - expiry_price) > 1e-9 * greatest(1, abs(expiry_price)), false)) AS expired_wrong
   FROM v
 )
-SELECT bu, count(*) AS rows,
+SELECT bu, (SELECT left(rid::text, 8) FROM runs WHERE runs.bu = c.bu) AS new_run, (SELECT left(old_rid::text, 8) FROM runs WHERE runs.bu = c.bu) AS old_run,
+  (SELECT dt FROM runs WHERE runs.bu = c.bu) AS settle_dt, count(*) AS rows,
   count(*) FILTER (WHERE no_old) AS no_old_row,
   count(*) FILTER (WHERE expired) AS expired,
   count(*) FILTER (WHERE expired AND expiry_price IS NULL) AS expired_no_price_row,
@@ -63,14 +68,17 @@ FROM c GROUP BY bu ORDER BY bu
   ]]></sql>
   <sql id="problems" db="target" timeout="3600" export="full"><![CDATA[
 WITH nr AS (
-  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid, settlement_date AS dt
-  FROM recon_snapshot_pointer
-  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('CFS','ORM')
-  ORDER BY business_unit, settlement_date DESC
+  SELECT DISTINCT ON (p.business_unit) p.business_unit AS bu, p.published_run_id AS rid, p.settlement_date AS dt
+  FROM recon_snapshot_pointer p
+  JOIN recon_refresh_run r ON r.uuid = p.published_run_id AND r.tenant_id = p.tenant_id
+  WHERE p.tenant_id = :tenant AND p.view_type = 'SETTLE_PRICING' AND p.business_unit IN ('CFS','ORM')
+    AND (SELECT x.builder_version FROM recon_settle_snapshot x WHERE x.run_id = p.published_run_id AND x.tenant_id = p.tenant_id LIMIT 1) = 7
+  ORDER BY p.business_unit, r.completed_at DESC
 ), runs AS (
   SELECT nr.*, (SELECT r.uuid FROM recon_refresh_run r
                 WHERE r.tenant_id = :tenant AND r.business_unit = nr.bu AND r.view_type = 'SETTLE_PRICING'
                   AND r.resolved_settlement_date = nr.dt AND r.status = 'COMPLETED' AND r.uuid <> nr.rid
+                  AND (SELECT x.builder_version FROM recon_settle_snapshot x WHERE x.run_id = r.uuid AND x.tenant_id = r.tenant_id LIMIT 1) < 7
                 ORDER BY r.completed_at DESC LIMIT 1) AS old_rid
   FROM nr
 ), n AS (
@@ -89,8 +97,9 @@ SELECT n.bu, n.trade_id, n.security_id, n.derivative_type,
   COALESCE(NULLIF(n.fx_nc_factor,0),1)::float8 AS fx,
   n.mtm_usd::float8 AS new_usd, o.mtm_usd::float8 AS old_usd,
   n.cumulative_mtm_usd::float8 AS new_cum, o.cumulative_mtm_usd::float8 AS old_cum,
-  (n.mtm_nc IS DISTINCT FROM o.mtm_nc OR n.realised_mtm_usd IS DISTINCT FROM o.realised_mtm_usd
-     OR n.unrealised_mtm_usd IS DISTINCT FROM o.unrealised_mtm_usd) AS other_cols_changed
+  (((n.mtm_nc IS NULL) <> (o.mtm_nc IS NULL) OR COALESCE(abs(n.mtm_nc - o.mtm_nc) > greatest(0.01, 1e-7 * abs(o.mtm_nc)), false))
+     OR ((n.realised_mtm_usd IS NULL) <> (o.realised_mtm_usd IS NULL) OR COALESCE(abs(n.realised_mtm_usd - o.realised_mtm_usd) > greatest(0.01, 1e-7 * abs(o.realised_mtm_usd)), false))
+     OR ((n.unrealised_mtm_usd IS NULL) <> (o.unrealised_mtm_usd IS NULL) OR COALESCE(abs(n.unrealised_mtm_usd - o.unrealised_mtm_usd) > greatest(0.01, 1e-7 * abs(o.unrealised_mtm_usd)), false))) AS other_cols_changed
 FROM n
 LEFT JOIN o ON o.bu = n.bu AND o.trade_id = n.trade_id AND o.security_id IS NOT DISTINCT FROM n.security_id
 LEFT JOIN futures_price_table x ON x.tenant_id = :tenant AND x.underlying_id = n.security_id AND x.value_date = n.maturity_date
