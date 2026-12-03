@@ -26,7 +26,7 @@ WITH nr AS (
   SELECT s.*, runs.bu FROM runs JOIN recon_settle_snapshot s ON s.run_id = runs.old_rid AND s.tenant_id = :tenant
 ), v AS (
 SELECT n.bu, n.trade_id, n.security_id, n.derivative_type,
-  (o.trade_id IS NULL) AS no_old,
+  (o.source_trade_id IS NULL) AS no_old,
   (n.value_date > n.maturity_date AND (lower(n.derivative_type) IN ('fx_vanilla_call','fx_vanilla_put')
      OR lower(n.derivative_type) ~ '^fx_amer_(down|up)_(in|out)_(call|put)$')) AS expired,
   COALESCE(n.maturity_date > n.settlement_date AND lower(n.netting_status) IN ('not_netted','partially_netted')
@@ -40,7 +40,7 @@ SELECT n.bu, n.trade_id, n.security_id, n.derivative_type,
      OR ((n.realised_mtm_usd IS NULL) <> (o.realised_mtm_usd IS NULL) OR COALESCE(abs(n.realised_mtm_usd - o.realised_mtm_usd) > greatest(0.01, 1e-7 * abs(o.realised_mtm_usd)), false))
      OR ((n.unrealised_mtm_usd IS NULL) <> (o.unrealised_mtm_usd IS NULL) OR COALESCE(abs(n.unrealised_mtm_usd - o.unrealised_mtm_usd) > greatest(0.01, 1e-7 * abs(o.unrealised_mtm_usd)), false))) AS other_cols_changed
 FROM n
-LEFT JOIN o ON o.bu = n.bu AND o.trade_id = n.trade_id AND o.security_id IS NOT DISTINCT FROM n.security_id
+LEFT JOIN o ON o.bu = n.bu AND o.source_trade_id = n.source_trade_id AND o.security_id IS NOT DISTINCT FROM n.security_id
 LEFT JOIN futures_price_table x ON x.tenant_id = :tenant AND x.underlying_id = n.security_id AND x.value_date = n.maturity_date
 ), c AS (
   SELECT v.*,
@@ -87,7 +87,7 @@ WITH nr AS (
   SELECT s.*, runs.bu FROM runs JOIN recon_settle_snapshot s ON s.run_id = runs.old_rid AND s.tenant_id = :tenant
 ), v AS (
 SELECT n.bu, n.trade_id, n.security_id, n.derivative_type,
-  (o.trade_id IS NULL) AS no_old,
+  (o.source_trade_id IS NULL) AS no_old,
   (n.value_date > n.maturity_date AND (lower(n.derivative_type) IN ('fx_vanilla_call','fx_vanilla_put')
      OR lower(n.derivative_type) ~ '^fx_amer_(down|up)_(in|out)_(call|put)$')) AS expired,
   COALESCE(n.maturity_date > n.settlement_date AND lower(n.netting_status) IN ('not_netted','partially_netted')
@@ -101,7 +101,7 @@ SELECT n.bu, n.trade_id, n.security_id, n.derivative_type,
      OR ((n.realised_mtm_usd IS NULL) <> (o.realised_mtm_usd IS NULL) OR COALESCE(abs(n.realised_mtm_usd - o.realised_mtm_usd) > greatest(0.01, 1e-7 * abs(o.realised_mtm_usd)), false))
      OR ((n.unrealised_mtm_usd IS NULL) <> (o.unrealised_mtm_usd IS NULL) OR COALESCE(abs(n.unrealised_mtm_usd - o.unrealised_mtm_usd) > greatest(0.01, 1e-7 * abs(o.unrealised_mtm_usd)), false))) AS other_cols_changed
 FROM n
-LEFT JOIN o ON o.bu = n.bu AND o.trade_id = n.trade_id AND o.security_id IS NOT DISTINCT FROM n.security_id
+LEFT JOIN o ON o.bu = n.bu AND o.source_trade_id = n.source_trade_id AND o.security_id IS NOT DISTINCT FROM n.security_id
 LEFT JOIN futures_price_table x ON x.tenant_id = :tenant AND x.underlying_id = n.security_id AND x.value_date = n.maturity_date
 ), c AS (
   SELECT v.*,
