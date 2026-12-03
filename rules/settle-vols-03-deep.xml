@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="settle-vols-03-deep">
+  <!--
+    Optional. Times the deployed view with the application read, up to 600 s of load on the database. Run only if settle-vols-01
+    and 02 leave the cause open, outside busy hours. A timeout is itself a result. Parameters: tenant, bu (upper case).
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+  </parameters>
+
+  <explain id="plan-current" db="target" timeout="600"><![CDATA[
+    SELECT vol1_id, product_code, p1_settleprice, strike, settlement_price, opt_type, value_date, maturity, rf_rate1
+    FROM opera.helper_calculate_settle_vols_view
+    WHERE UPPER(bu) = UPPER(:bu) AND tenant_id = :tenant
+  ]]></explain>
+
+  <expect ref="plan-current" max-ms="30000" reason="the deployed view answers the application read in time"/>
+
+  <compress id="bundle" file="settle-vols-03-deep.zip"><include ref="plan-current"/></compress>
+</rules>

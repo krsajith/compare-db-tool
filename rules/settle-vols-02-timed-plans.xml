@@ -2,10 +2,9 @@
 <rules name="settle-vols-02-timed-plans">
   <!--
     Question: where does the settlement vols read spend its time, and does a lateral lookup of the underlying settle value fix it?
-    Executes both statements (EXPLAIN ANALYZE, read only, rolled back). Run after settle-vols-01, outside busy hours:
-    plan-current can run until its 600 s timeout, and a timeout there is itself a result.
-      plan-fix      same joins and filters on base tables, underlying joined with LATERAL and OFFSET 0 (forces an index lookup)
-      plan-current  the application read of the view as it is deployed
+    Executes only the proposed form (EXPLAIN ANALYZE, read only, rolled back, 120 s cap). The deployed view is not executed:
+    its plan shape comes from settle-vols-01. To time the deployed view as well, run settle-vols-03-deep (optional).
+      plan-fix  same joins and filters on base tables, underlying joined with LATERAL and OFFSET 0 (forces an index lookup)
     plan-fix covers the first view branch for BUs without the deal restriction (for example CFS CTO ORM OSG RMC ROV).
     It measures speed only; it does not prove that both return the same rows.
     Parameters: tenant, bu (upper case).
@@ -31,17 +30,10 @@
       AND vdt.settlement_date <= s.maturity_date
   ]]></explain>
 
-  <explain id="plan-current" db="target" timeout="600"><![CDATA[
-    SELECT vol1_id, product_code, p1_settleprice, strike, settlement_price, opt_type, value_date, maturity, rf_rate1
-    FROM opera.helper_calculate_settle_vols_view
-    WHERE UPPER(bu) = UPPER(:bu) AND tenant_id = :tenant
-  ]]></explain>
-
   <expect ref="plan-fix" max-ms="30000" reason="the lateral form is fast enough for a screen action"/>
   <expect ref="plan-fix" no-seq-scan="underlying_settle_value_table" reason="the underlying value is looked up by index"/>
-  <expect ref="plan-current" max-ms="30000" reason="the deployed view answers the application read in time"/>
 
   <compress id="bundle" file="settle-vols-02-timed-plans.zip">
-    <include ref="plan-fix"/><include ref="plan-current"/>
+    <include ref="plan-fix"/>
   </compress>
 </rules>
