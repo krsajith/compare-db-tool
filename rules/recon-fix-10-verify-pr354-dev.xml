@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <rules name="recon-fix-10-verify-pr354-dev">
   <!-- PR 354 self check, no legacy. Newest published CFS and ORM settle snapshot against the previous completed run of the same date.
-       summary: counts per BU. problems: up to 20 samples per kind and BU, expected none. Read only. -->
+       bu-counts: counts per BU. problems: up to 20 samples per kind and BU, expected none. Read only. -->
   <parameters>
     <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
   </parameters>
-  <sql id="summary" db="target" timeout="3600" export="full"><![CDATA[
+  <sql id="bu-counts" db="target" timeout="3600" export="full"><![CDATA[
 WITH nr AS (
   SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid, settlement_date AS dt
   FROM recon_snapshot_pointer
@@ -116,7 +116,7 @@ SELECT * FROM (
   WHERE k.hit
 ) s WHERE rn <= 20 ORDER BY kind, bu, rn
   ]]></sql>
-  <expect ref="summary" rows="2" reason="one row for CFS and one for ORM, so the check did not pass on empty data"/>
+  <expect ref="bu-counts" rows="2" reason="one row for CFS and one for ORM, so the check did not pass on empty data"/>
   <expect ref="problems" rows="0" reason="expired price follows the expiry row, divide applied, nothing else moved"/>
-  <compress id="bundle" file="recon-fix-10-verify-pr354-dev.zip"><include ref="summary"/><include ref="problems"/></compress>
+  <compress id="bundle" file="recon-fix-10-verify-pr354-dev.zip"><include ref="bu-counts"/><include ref="problems"/></compress>
 </rules>
