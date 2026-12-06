@@ -1123,7 +1123,7 @@ WHERE i.indisvalid AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindi
 UNION ALL
 SELECT 'constraint', t.relname, k.conname, t.relname || '|' || k.contype::text || '|' || replace(pg_get_constraintdef(k.oid), :schema || '.', ''),
        CASE WHEN k.contype IN ('p','u') THEN '-- duplicates would block this: SELECT count(*) FROM (SELECT 1 FROM ' || quote_ident(:schema) || '.' || quote_ident(t.relname) || ' GROUP BY ' ||
-            substring(pg_get_constraintdef(k.oid) from '\((.*)\)') || ' HAVING count(*) > 1) d;' || chr(10) ELSE '' END ||
+            rtrim(substr(pg_get_constraintdef(k.oid), strpos(pg_get_constraintdef(k.oid), '(') + 1), ')') || ' HAVING count(*) > 1) d;' || chr(10) ELSE '' END ||
        'ALTER TABLE ' || quote_ident(:schema) || '.' || quote_ident(t.relname) || ' ADD CONSTRAINT ' || quote_ident(k.conname) || ' ' ||
        replace(replace(pg_get_constraintdef(k.oid), :schema || '.', ''), 'REFERENCES ', 'REFERENCES ' || :schema || '.') || ';'
 FROM pg_constraint k JOIN t ON t.oid = k.conrelid WHERE k.contype IN ('p','u','f','c') AND k.convalidated
