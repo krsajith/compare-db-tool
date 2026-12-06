@@ -8,7 +8,7 @@
     <param name="schema" type="string" value="opera"/>
     <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
   </parameters>
-  <sql id="source_counts" db="mysql-oprdb02" timeout="7200" export="full"><![CDATA[
+  <sql id="source_counts_01" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'asset_class_bbgcode_mapping' AS target_table, '' AS bu, 'asset_class_bbgcode_mapping' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`asset_class_bbgcode_mapping`
 UNION ALL
 SELECT 'asset_class_table' AS target_table, '' AS bu, 'asset_class_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`asset_class_table`
@@ -58,7 +58,8 @@ UNION ALL
 SELECT 'broker_balance_report_table' AS target_table, 'qf1' AS bu, 'broker_balance_report_table_qf1' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`broker_balance_report_table_qf1`
 UNION ALL
 SELECT 'broker_balance_report_table' AS target_table, 'qf2' AS bu, 'broker_balance_report_table_qf2' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`broker_balance_report_table_qf2`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_02" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'broker_balance_report_table' AS target_table, 'qf4' AS bu, 'broker_balance_report_table_qf4' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`broker_balance_report_table_qf4`
 UNION ALL
 SELECT 'broker_balance_report_table' AS target_table, 'usg' AS bu, 'broker_balance_report_table_usg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`broker_balance_report_table_usg`
@@ -108,7 +109,8 @@ UNION ALL
 SELECT 'broker_confirmed_deal' AS target_table, 'usg' AS bu, 'broker_confirmed_deal_table_usg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`broker_confirmed_deal_table_usg`
 UNION ALL
 SELECT 'broker_counterparty_mapping_table' AS target_table, '' AS bu, 'broker_counterparty_mapping_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`broker_counterparty_mapping_table`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_03" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'broker_currency_mapping_table' AS target_table, '' AS bu, 'broker_currency_mapping_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`broker_currency_mapping_table`
 UNION ALL
 SELECT 'broker_deal_ticket_table' AS target_table, 'cfs' AS bu, 'broker_deal_ticket_table_cfs' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`broker_deal_ticket_table_cfs`
@@ -158,7 +160,8 @@ UNION ALL
 SELECT 'broker_open_position' AS target_table, 'qf4' AS bu, 'broker_open_position_table_qf4' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`broker_open_position_table_qf4`
 UNION ALL
 SELECT 'broker_open_position' AS target_table, 'usg' AS bu, 'broker_open_position_table_usg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`broker_open_position_table_usg`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_04" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'broker_product_master' AS target_table, 'cfs' AS bu, 'broker_product_master_table_cfs' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`broker_product_master_table_cfs`
 UNION ALL
 SELECT 'broker_product_master' AS target_table, 'qf1' AS bu, 'broker_product_master_table_qf1' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`broker_product_master_table_qf1`
@@ -208,7 +211,8 @@ UNION ALL
 SELECT 'calculated_settle_vol_table' AS target_table, 'orm' AS bu, 'calculated_settle_vol_table_orm' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`calculated_settle_vol_table_orm`
 UNION ALL
 SELECT 'calculated_settle_vol_table' AS target_table, 'osg' AS bu, 'calculated_settle_vol_table_osg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`calculated_settle_vol_table_osg`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_05" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'calculated_settle_vol_table' AS target_table, 'pf6' AS bu, 'calculated_settle_vol_table_pf6' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`calculated_settle_vol_table_pf6`
 UNION ALL
 SELECT 'calculated_settle_vol_table' AS target_table, 'pf9' AS bu, 'calculated_settle_vol_table_pf9' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`calculated_settle_vol_table_pf9`
@@ -258,7 +262,8 @@ UNION ALL
 SELECT 'calculated_traders_vol_table' AS target_table, 'usg' AS bu, 'calculated_traders_vol_table_usg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`calculated_traders_vol_table_usg`
 UNION ALL
 SELECT 'cancel_netting_log_table' AS target_table, '' AS bu, 'cancel_netting_log_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cancel_netting_log_table`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_06" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'cb_instrument_mapping_table' AS target_table, '' AS bu, 'cb_instrument_mapping_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cb_instrument_mapping_table`
 UNION ALL
 SELECT 'client_account_cash_balance_fixing_table' AS target_table, 'cfs' AS bu, 'client_account_cash_balance_fixing_table_cfs' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`client_account_cash_balance_fixing_table_cfs`
@@ -308,7 +313,8 @@ UNION ALL
 SELECT 'client_master_data_audit_table' AS target_table, 'cfs' AS bu, 'client_master_data_audit_table_cfs' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`client_master_data_audit_table_cfs`
 UNION ALL
 SELECT 'client_master_data_audit_table' AS target_table, 'rmc' AS bu, 'client_master_data_audit_table_rmc' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`client_master_data_audit_table_rmc`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_07" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'client_statement_bo_prdp_table' AS target_table, 'cfs' AS bu, 'client_statement_bo_prdp_table_cfs' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`client_statement_bo_prdp_table_cfs`
 UNION ALL
 SELECT 'client_statement_bo_prdp_table' AS target_table, 'orm' AS bu, 'client_statement_bo_prdp_table_orm' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`client_statement_bo_prdp_table_orm`
@@ -358,7 +364,8 @@ UNION ALL
 SELECT 'cloned_deal_ticket_table' AS target_table, 'pf6' AS bu, 'cloned_deal_ticket_table_pf6' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cloned_deal_ticket_table_pf6`
 UNION ALL
 SELECT 'cloned_deal_ticket_table' AS target_table, 'pf9' AS bu, 'cloned_deal_ticket_table_pf9' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cloned_deal_ticket_table_pf9`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_08" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'cloned_deal_ticket_table' AS target_table, 'pg7' AS bu, 'cloned_deal_ticket_table_pg7' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cloned_deal_ticket_table_pg7`
 UNION ALL
 SELECT 'cloned_deal_ticket_table' AS target_table, 'pg8' AS bu, 'cloned_deal_ticket_table_pg8' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cloned_deal_ticket_table_pg8`
@@ -408,7 +415,8 @@ UNION ALL
 SELECT 'cloned_security_info_table' AS target_table, 'orm' AS bu, 'cloned_security_info_table_orm' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cloned_security_info_table_orm`
 UNION ALL
 SELECT 'cloned_security_info_table' AS target_table, 'osg' AS bu, 'cloned_security_info_table_osg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cloned_security_info_table_osg`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_09" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'cloned_security_info_table' AS target_table, 'pf6' AS bu, 'cloned_security_info_table_pf6' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cloned_security_info_table_pf6`
 UNION ALL
 SELECT 'cloned_security_info_table' AS target_table, 'pf9' AS bu, 'cloned_security_info_table_pf9' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cloned_security_info_table_pf9`
@@ -458,7 +466,8 @@ UNION ALL
 SELECT 'cloned_underlying_traders_value_table' AS target_table, 'og2' AS bu, 'cloned_underlying_traders_value_table_og2' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cloned_underlying_traders_value_table_og2`
 UNION ALL
 SELECT 'cloned_underlying_traders_value_table' AS target_table, 'ogp' AS bu, 'cloned_underlying_traders_value_table_ogp' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cloned_underlying_traders_value_table_ogp`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_10" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'cloned_underlying_traders_value_table' AS target_table, 'usg' AS bu, 'cloned_underlying_traders_value_table_usg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`cloned_underlying_traders_value_table_usg`
 UNION ALL
 SELECT 'compo_forward_price_table' AS target_table, '' AS bu, 'compo_forward_price_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`compo_forward_price_table`
@@ -508,7 +517,8 @@ UNION ALL
 SELECT 'counterparty_names_table' AS target_table, 'qf2' AS bu, 'counterparty_names_table_qf2' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`counterparty_names_table_qf2`
 UNION ALL
 SELECT 'counterparty_names_table' AS target_table, 'qf3' AS bu, 'counterparty_names_table_qf3' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`counterparty_names_table_qf3`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_11" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'counterparty_names_table' AS target_table, 'qf4' AS bu, 'counterparty_names_table_qf4' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`counterparty_names_table_qf4`
 UNION ALL
 SELECT 'counterparty_names_table' AS target_table, 'qf5' AS bu, 'counterparty_names_table_qf5' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`counterparty_names_table_qf5`
@@ -558,7 +568,8 @@ UNION ALL
 SELECT 'deal_active_lots_table' AS target_table, 'grn' AS bu, 'deal_active_lots_table_grn' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`deal_active_lots_table_grn`
 UNION ALL
 SELECT 'deal_active_lots_table' AS target_table, 'og2' AS bu, 'deal_active_lots_table_og2' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`deal_active_lots_table_og2`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_12" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'deal_active_lots_table' AS target_table, 'ogp' AS bu, 'deal_active_lots_table_ogp' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`deal_active_lots_table_ogp`
 UNION ALL
 SELECT 'deal_active_lots_table' AS target_table, 'orm' AS bu, 'deal_active_lots_table_orm' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`deal_active_lots_table_orm`
@@ -608,7 +619,8 @@ UNION ALL
 SELECT 'deal_ticket_table' AS target_table, 'ebo' AS bu, 'deal_ticket_table_ebo' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`deal_ticket_table_ebo`
 UNION ALL
 SELECT 'deal_ticket_table' AS target_table, 'gpc' AS bu, 'deal_ticket_table_gpc' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`deal_ticket_table_gpc`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_13" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'deal_ticket_table' AS target_table, 'grn' AS bu, 'deal_ticket_table_grn' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`deal_ticket_table_grn`
 UNION ALL
 SELECT 'deal_ticket_table' AS target_table, 'og2' AS bu, 'deal_ticket_table_og2' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`deal_ticket_table_og2`
@@ -658,7 +670,8 @@ UNION ALL
 SELECT 'equity_vol_surf_table' AS target_table, '' AS bu, 'equity_vol_surf_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`equity_vol_surf_table`
 UNION ALL
 SELECT 'financial_year_table' AS target_table, '' AS bu, 'financial_year_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`financial_year_table`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_14" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'financial_year_trade_id_mapping_table' AS target_table, '' AS bu, 'financial_year_trade_id_mapping_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`financial_year_trade_id_mapping_table`
 UNION ALL
 SELECT 'fixing_table' AS target_table, 'cfs' AS bu, 'fixing_table_cfs' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`fixing_table_cfs`
@@ -708,7 +721,8 @@ UNION ALL
 SELECT 'helper_get_underlying_id_for_options' AS target_table, 'rbc' AS bu, 'helper_get_underlying_id_for_options_rbc' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`helper_get_underlying_id_for_options_rbc`
 UNION ALL
 SELECT 'helper_get_underlying_id_for_options' AS target_table, 'rmc' AS bu, 'helper_get_underlying_id_for_options_rmc' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`helper_get_underlying_id_for_options_rmc`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_15" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'helper_get_underlying_id_for_options' AS target_table, 'rov' AS bu, 'helper_get_underlying_id_for_options_rov' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`helper_get_underlying_id_for_options_rov`
 UNION ALL
 SELECT 'helper_get_underlying_id_for_options' AS target_table, 'stg' AS bu, 'helper_get_underlying_id_for_options_stg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`helper_get_underlying_id_for_options_stg`
@@ -758,7 +772,8 @@ UNION ALL
 SELECT 'helper_invenio_product_code' AS target_table, 'pg7' AS bu, 'helper_invenio_product_code_pg7' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`helper_invenio_product_code_pg7`
 UNION ALL
 SELECT 'helper_invenio_product_code' AS target_table, 'pg8' AS bu, 'helper_invenio_product_code_pg8' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`helper_invenio_product_code_pg8`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_16" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'helper_invenio_product_code' AS target_table, 'qf1' AS bu, 'helper_invenio_product_code_qf1' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`helper_invenio_product_code_qf1`
 UNION ALL
 SELECT 'helper_invenio_product_code' AS target_table, 'qf2' AS bu, 'helper_invenio_product_code_qf2' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`helper_invenio_product_code_qf2`
@@ -808,7 +823,8 @@ UNION ALL
 SELECT 'helper_var_accounting_report' AS target_table, 'osg' AS bu, 'helper_var_accounting_report_osg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`helper_var_accounting_report_osg`
 UNION ALL
 SELECT 'helper_var_accounting_report' AS target_table, 'pf6' AS bu, 'helper_var_accounting_report_pf6' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`helper_var_accounting_report_pf6`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_17" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'helper_var_accounting_report' AS target_table, 'pf9' AS bu, 'helper_var_accounting_report_pf9' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`helper_var_accounting_report_pf9`
 UNION ALL
 SELECT 'helper_var_accounting_report' AS target_table, 'pg7' AS bu, 'helper_var_accounting_report_pg7' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`helper_var_accounting_report_pg7`
@@ -858,7 +874,8 @@ UNION ALL
 SELECT 'input_avgswap_tradecreation_table' AS target_table, '' AS bu, 'input_avgswap_tradecreation_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`input_avgswap_tradecreation_table`
 UNION ALL
 SELECT 'last_actual_vol_surf_table' AS target_table, '' AS bu, 'last_actual_vol_surf_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`last_actual_vol_surf_table`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_18" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'market_action_sign_mapping_table' AS target_table, '' AS bu, 'market_action_sign_mapping_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`market_action_sign_mapping_table`
 UNION ALL
 SELECT 'marketdata_option_conv_table' AS target_table, '' AS bu, 'marketdata_option_conv_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`marketdata_option_conv_table`
@@ -908,7 +925,8 @@ UNION ALL
 SELECT 'netting_id_table' AS target_table, 'cto' AS bu, 'netting_id_table_cto' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`netting_id_table_cto`
 UNION ALL
 SELECT 'netting_id_table' AS target_table, 'gpc' AS bu, 'netting_id_table_gpc' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`netting_id_table_gpc`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_19" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'netting_id_table' AS target_table, 'grn' AS bu, 'netting_id_table_grn' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`netting_id_table_grn`
 UNION ALL
 SELECT 'netting_id_table' AS target_table, 'og2' AS bu, 'netting_id_table_og2' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`netting_id_table_og2`
@@ -958,7 +976,8 @@ UNION ALL
 SELECT 'option_expiry_deals_table' AS target_table, 'ogp' AS bu, 'option_expiry_deals_table_ogp' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`option_expiry_deals_table_ogp`
 UNION ALL
 SELECT 'option_expiry_deals_table' AS target_table, 'rmc' AS bu, 'option_expiry_deals_table_rmc' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`option_expiry_deals_table_rmc`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_20" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'option_expiry_deals_table' AS target_table, 'usg' AS bu, 'option_expiry_deals_table_usg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`option_expiry_deals_table_usg`
 UNION ALL
 SELECT 'premium_fy_table' AS target_table, 'bkr' AS bu, 'premium_fy_table_bkr' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`premium_fy_table_bkr`
@@ -1008,7 +1027,8 @@ UNION ALL
 SELECT 'premium_fy_table' AS target_table, 'rmc' AS bu, 'premium_fy_table_rmc' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`premium_fy_table_rmc`
 UNION ALL
 SELECT 'premium_fy_table' AS target_table, 'stg' AS bu, 'premium_fy_table_stg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`premium_fy_table_stg`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_21" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'premium_fy_table' AS target_table, 'tsy' AS bu, 'premium_fy_table_tsy' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`premium_fy_table_tsy`
 UNION ALL
 SELECT 'premium_fy_table' AS target_table, 'usg' AS bu, 'premium_fy_table_usg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`premium_fy_table_usg`
@@ -1058,7 +1078,8 @@ UNION ALL
 SELECT 'rmo_future_report_table' AS target_table, 'rmc' AS bu, 'rmo_future_report_table_rmc' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`rmo_future_report_table_rmc`
 UNION ALL
 SELECT 'rmo_future_report_table' AS target_table, 'stg' AS bu, 'rmo_future_report_table_stg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`rmo_future_report_table_stg`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_22" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'rmo_future_report_table' AS target_table, 'usg' AS bu, 'rmo_future_report_table_usg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`rmo_future_report_table_usg`
 UNION ALL
 SELECT 'rmo_option_report_table' AS target_table, 'cfs' AS bu, 'rmo_option_report_table_cfs' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`rmo_option_report_table_cfs`
@@ -1108,7 +1129,8 @@ UNION ALL
 SELECT 'security_info_table' AS target_table, 'bkr' AS bu, 'security_info_table_bkr' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`security_info_table_bkr`
 UNION ALL
 SELECT 'security_info_table' AS target_table, 'cfs' AS bu, 'security_info_table_cfs' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`security_info_table_cfs`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_23" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'security_info_table' AS target_table, 'cto' AS bu, 'security_info_table_cto' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`security_info_table_cto`
 UNION ALL
 SELECT 'security_info_table' AS target_table, 'ebo' AS bu, 'security_info_table_ebo' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`security_info_table_ebo`
@@ -1158,7 +1180,8 @@ UNION ALL
 SELECT 'security_info_table' AS target_table, 'usg' AS bu, 'security_info_table_usg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`security_info_table_usg`
 UNION ALL
 SELECT 'security_last_actual_value_table' AS target_table, 'gpc' AS bu, 'security_last_actual_value_table_gpc' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`security_last_actual_value_table_gpc`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_24" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'security_last_actual_value_table' AS target_table, 'rba' AS bu, 'security_last_actual_value_table_rba' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`security_last_actual_value_table_rba`
 UNION ALL
 SELECT 'security_last_actual_value_table' AS target_table, 'rbc' AS bu, 'security_last_actual_value_table_rbc' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`security_last_actual_value_table_rbc`
@@ -1208,7 +1231,8 @@ UNION ALL
 SELECT 'security_settlement_value_table' AS target_table, 'rbc' AS bu, 'security_settlement_value_table_rbc' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`security_settlement_value_table_rbc`
 UNION ALL
 SELECT 'security_settlement_value_table' AS target_table, 'rbh' AS bu, 'security_settlement_value_table_rbh' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`security_settlement_value_table_rbh`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_25" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'security_settlement_value_table' AS target_table, 'rmc' AS bu, 'security_settlement_value_table_rmc' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`security_settlement_value_table_rmc`
 UNION ALL
 SELECT 'security_settlement_value_table' AS target_table, 'tsy' AS bu, 'security_settlement_value_table_tsy' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`security_settlement_value_table_tsy`
@@ -1258,7 +1282,8 @@ UNION ALL
 SELECT 'subportfolio_product_mapping_table' AS target_table, 'ogp' AS bu, 'subportfolio_product_mapping_table_ogp' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`subportfolio_product_mapping_table_ogp`
 UNION ALL
 SELECT 'subportfolio_product_mapping_table' AS target_table, 'orm' AS bu, 'subportfolio_product_mapping_table_orm' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`subportfolio_product_mapping_table_orm`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_26" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'subportfolio_product_mapping_table' AS target_table, 'osg' AS bu, 'subportfolio_product_mapping_table_osg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`subportfolio_product_mapping_table_osg`
 UNION ALL
 SELECT 'subportfolio_product_mapping_table' AS target_table, 'pf6' AS bu, 'subportfolio_product_mapping_table_pf6' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`subportfolio_product_mapping_table_pf6`
@@ -1308,7 +1333,8 @@ UNION ALL
 SELECT 'tr_report_subportfolio_mapping_table' AS target_table, 'og2' AS bu, 'tr_report_subportfolio_mapping_table_og2' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`tr_report_subportfolio_mapping_table_og2`
 UNION ALL
 SELECT 'tr_report_subportfolio_mapping_table' AS target_table, 'ogp' AS bu, 'tr_report_subportfolio_mapping_table_ogp' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`tr_report_subportfolio_mapping_table_ogp`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_27" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'tr_report_subportfolio_mapping_table' AS target_table, 'orm' AS bu, 'tr_report_subportfolio_mapping_table_orm' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`tr_report_subportfolio_mapping_table_orm`
 UNION ALL
 SELECT 'tr_report_subportfolio_mapping_table' AS target_table, 'osg' AS bu, 'tr_report_subportfolio_mapping_table_osg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`tr_report_subportfolio_mapping_table_osg`
@@ -1358,7 +1384,8 @@ UNION ALL
 SELECT 'underlying_traders_value_table' AS target_table, 'usg' AS bu, 'underlying_traders_value_table_usg' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`underlying_traders_value_table_usg`
 UNION ALL
 SELECT 'valuation_date_table' AS target_table, 'bkr' AS bu, 'valuation_date_table_bkr' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`valuation_date_table_bkr`
-UNION ALL
+  ]]></sql>
+  <sql id="source_counts_28" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
 SELECT 'valuation_date_table' AS target_table, 'cfs,cto,grn,og2,ogp,orm,osg,pf6,pf9,pg7,pg8,qf1,qf2,qf3,qf4,qf5,rba,rbh,usg' AS bu, 'valuation_date_table' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`valuation_date_table`
 UNION ALL
 SELECT 'valuation_date_table' AS target_table, 'ebo' AS bu, 'valuation_date_table_ebo' AS source_table, COUNT(*) AS row_count FROM `dbsystemuat`.`valuation_date_table_ebo`
@@ -1418,7 +1445,34 @@ CROSS JOIN LATERAL unnest(xpath('/table/row', query_to_xml(
 WHERE (xpath('/row/n/text()', r))[1]::text::bigint > 0
 ORDER BY 1, 2
   ]]></sql>
-  <expect ref="source_counts" rows="&gt;=500" reason="source count list was extracted (about 690 table and BU slices)"/>
+  <expect ref="source_counts_01" rows="&gt;=1"/>
+  <expect ref="source_counts_02" rows="&gt;=1"/>
+  <expect ref="source_counts_03" rows="&gt;=1"/>
+  <expect ref="source_counts_04" rows="&gt;=1"/>
+  <expect ref="source_counts_05" rows="&gt;=1"/>
+  <expect ref="source_counts_06" rows="&gt;=1"/>
+  <expect ref="source_counts_07" rows="&gt;=1"/>
+  <expect ref="source_counts_08" rows="&gt;=1"/>
+  <expect ref="source_counts_09" rows="&gt;=1"/>
+  <expect ref="source_counts_10" rows="&gt;=1"/>
+  <expect ref="source_counts_11" rows="&gt;=1"/>
+  <expect ref="source_counts_12" rows="&gt;=1"/>
+  <expect ref="source_counts_13" rows="&gt;=1"/>
+  <expect ref="source_counts_14" rows="&gt;=1"/>
+  <expect ref="source_counts_15" rows="&gt;=1"/>
+  <expect ref="source_counts_16" rows="&gt;=1"/>
+  <expect ref="source_counts_17" rows="&gt;=1"/>
+  <expect ref="source_counts_18" rows="&gt;=1"/>
+  <expect ref="source_counts_19" rows="&gt;=1"/>
+  <expect ref="source_counts_20" rows="&gt;=1"/>
+  <expect ref="source_counts_21" rows="&gt;=1"/>
+  <expect ref="source_counts_22" rows="&gt;=1"/>
+  <expect ref="source_counts_23" rows="&gt;=1"/>
+  <expect ref="source_counts_24" rows="&gt;=1"/>
+  <expect ref="source_counts_25" rows="&gt;=1"/>
+  <expect ref="source_counts_26" rows="&gt;=1"/>
+  <expect ref="source_counts_27" rows="&gt;=1"/>
+  <expect ref="source_counts_28" rows="&gt;=1"/>
   <expect ref="target_counts" rows="&gt;=500" reason="target count list was extracted"/>
-  <compress id="bundle" file="uatv-05-counts-legacy-vs-uat.zip"><include ref="source_counts"/><include ref="target_counts"/></compress>
+  <compress id="bundle" file="uatv-05-counts-legacy-vs-uat.zip"><include ref="source_counts_01"/><include ref="source_counts_02"/><include ref="source_counts_03"/><include ref="source_counts_04"/><include ref="source_counts_05"/><include ref="source_counts_06"/><include ref="source_counts_07"/><include ref="source_counts_08"/><include ref="source_counts_09"/><include ref="source_counts_10"/><include ref="source_counts_11"/><include ref="source_counts_12"/><include ref="source_counts_13"/><include ref="source_counts_14"/><include ref="source_counts_15"/><include ref="source_counts_16"/><include ref="source_counts_17"/><include ref="source_counts_18"/><include ref="source_counts_19"/><include ref="source_counts_20"/><include ref="source_counts_21"/><include ref="source_counts_22"/><include ref="source_counts_23"/><include ref="source_counts_24"/><include ref="source_counts_25"/><include ref="source_counts_26"/><include ref="source_counts_27"/><include ref="source_counts_28"/><include ref="target_counts"/></compress>
 </rules>

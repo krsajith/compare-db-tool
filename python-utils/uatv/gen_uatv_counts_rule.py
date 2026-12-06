@@ -19,9 +19,7 @@ TEMPLATE = r"""<?xml version="1.0" encoding="UTF-8"?>
     <param name="schema" type="string" value="opera"/>
     <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
   </parameters>
-  <sql id="source_counts" db="mysql-oprdb02" timeout="7200" export="full"><![CDATA[
-@@Q2@@
-  ]]></sql>
+@@SRC@@
   <sql id="target_counts" db="target" timeout="3600" export="full"><![CDATA[
 SELECT t.relname AS target_table, coalesce((xpath('/row/bu/text()', r))[1]::text, '') AS bu, (xpath('/row/n/text()', r))[1]::text::bigint AS row_count
 FROM (
@@ -37,10 +35,20 @@ CROSS JOIN LATERAL unnest(xpath('/table/row', query_to_xml(
 WHERE (xpath('/row/n/text()', r))[1]::text::bigint > 0
 ORDER BY 1, 2
   ]]></sql>
-  <expect ref="source_counts" rows="&gt;=500" reason="source count list was extracted (about 690 table and BU slices)"/>
+@@SRCEXPECT@@
   <expect ref="target_counts" rows="&gt;=500" reason="target count list was extracted"/>
-  <compress id="bundle" file="uatv-05-counts-legacy-vs-uat.zip"><include ref="source_counts"/><include ref="target_counts"/></compress>
+  <compress id="bundle" file="uatv-05-counts-legacy-vs-uat.zip">@@SRCINCLUDE@@<include ref="target_counts"/></compress>
 </rules>
 """
-out.write_text(TEMPLATE.replace('@@Q2@@', q2), encoding='utf-8')
-print('written', out, out.stat().st_size)
+parts = q2.split('\nUNION ALL\n')
+CH = 25   # one statement over about 700 tables fails on MySQL with 'Prepared statement needs to be re-prepared' (table cache): use small chunks
+chunks = [parts[i:i + CH] for i in range(0, len(parts), CH)]
+src = ''; exp = ''; inc = ''
+for i, c in enumerate(chunks, 1):
+    cid = 'source_counts_%02d' % i
+    src += '  <sql id="%s" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[\n%s\n  ]]></sql>\n' % (cid, '\nUNION ALL\n'.join(c))
+    exp += '  <expect ref="%s" rows="&gt;=1"/>\n' % cid
+    inc += '<include ref="%s"/>' % cid
+text = TEMPLATE.replace('@@SRC@@', src.rstrip('\n')).replace('@@SRCEXPECT@@', exp.rstrip('\n')).replace('@@SRCINCLUDE@@', inc)
+out.write_text(text, encoding='utf-8')
+print('written', out, out.stat().st_size, 'chunks', len(chunks))

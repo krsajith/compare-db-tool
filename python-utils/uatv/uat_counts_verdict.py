@@ -32,10 +32,13 @@ def main():
     folder = sys.argv[1]
     out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else Path(folder) / "count_verdict.csv"
     src_rows, tgt_rows = None, None
+    seen_src = set()   # the rule may write the source counts in several chunk files; each file also sits inside the rule zip, so skip identical text
     for name, text in read_csvs(folder):
         head = text.splitlines()[0].strip().lower().replace('"', "").replace(" ", "") if text.strip() else ""
-        if head.startswith("target_table,bu,source_table,row_count") and src_rows is None:
-            src_rows = list(csv.DictReader(io.StringIO(text)))
+        if head.startswith("target_table,bu,source_table,row_count"):
+            if text not in seen_src:
+                seen_src.add(text)
+                src_rows = (src_rows or []) + list(csv.DictReader(io.StringIO(text)))
         elif head.startswith("target_table,bu,row_count") and tgt_rows is None:
             tgt_rows = list(csv.DictReader(io.StringIO(text)))
     if src_rows is None or tgt_rows is None:
