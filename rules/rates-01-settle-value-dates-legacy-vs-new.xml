@@ -3,7 +3,7 @@
   <!-- Question: did any rate or price id (USDCNY and every other underlying) get missed in the migration, and does legacy hold
        rates after 4 Dec? Per underlying_id: first date, last date, row count, rows from fromDate on, in legacy and in the target.
        Legacy table dbsystemuat.underlying_settle_value_table (date column settlement_date); new opera.underlying_settle_value_table (value_date).
-       Read only. Run on the environment where the refresh failed with --target-env.
+       Read only. Run on the environment where the refresh failed with the env option.
        Compare: ids present in only one side, different last_date, different n_from (legacy more rows = missed). -->
   <parameters>
     <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
