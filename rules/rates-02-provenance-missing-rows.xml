@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="rates-02-provenance-missing-rows">
+  <!-- Question: how did 22 legacy rows with value_date 2026-12-07 never reach dev (6 currency rates incl. USDCNY, 16 commodity prices)?
+       The loader (migration-loaders/load_05_security_1to1.ps1) copies the whole legacy table with no filter, so a row is absent only if it
+       was not in legacy at the extract, was removed from the target afterwards, or the target was loaded from another copy.
+       This rule reads the target stamps (created_by, created_timestamp, updated_by) of the 7 Dec rows and the neighbouring rows of the
+       22 ids, plus other writers, and the legacy table file times. Read only. Run on the same env as rates-01 (dev). -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="recentFrom" type="date" value="2026-12-01"/>
+  </parameters>
+
+  <sql id="new-writers" db="target" timeout="600" export="full"><![CDATA[
+    SELECT value_date, created_by, updated_by,
+           date_trunc('minute', created_timestamp) AS created_minute,
+           date_trunc('minute', updated_timestamp) AS updated_minute,
+           COUNT(*) AS n_rows
+    FROM opera.underlying_settle_value_table
+    WHERE tenant_id = :tenant AND value_date >= :recentFrom
+    GROUP BY 1,2,3,4,5
+    ORDER BY 1,4
+  ]]></sql>
+
+  <sql id="new-writers-all-time" db="target" timeout="900" export="full"><![CDATA[
+    SELECT created_by, updated_by, date_trunc('day', created_timestamp) AS created_day, COUNT(*) AS n_rows,
+           MIN(value_date) AS min_value_date, MAX(value_date) AS max_value_date
+    FROM opera.underlying_settle_value_table
+    WHERE tenant_id = :tenant
+    GROUP BY 1,2,3
+    ORDER BY 3 DESC
+  ]]></sql>
+
+  <sql id="usdcny-new-stamps" db="target" export="full"><![CDATA[
+    SELECT underlying_id, value_date, settlement_date, settle_value, created_by, created_timestamp, updated_by, updated_timestamp
+    FROM opera.underlying_settle_value_table
+    WHERE tenant_id = :tenant AND underlying_id = 'CR USDCNY Spot BGN' AND value_date >= :recentFrom
+    ORDER BY value_date DESC
+  ]]></sql>
+
+  <sql id="legacy-table-times" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT table_name, table_rows, create_time, update_time
+    FROM information_schema.tables
+    WHERE table_schema = 'dbsystemuat' AND table_name IN ('underlying_settle_value_table','cloned_underlying_settle_value_table','underlying_settle_value_table_todays_data')
+  ]]></sql>
+
+  <sql id="legacy-dec7-by-asset-class" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT asset_class, value_date, settlement_date, COUNT(*) AS n_rows
+    FROM dbsystemuat.underlying_settle_value_table
+    WHERE value_date >= :recentFrom
+    GROUP BY 1,2,3
+    ORDER BY 2,1
+  ]]></sql>
+
+  <expect ref="new-writers" rows="&gt;=1"/>
+  <expect ref="usdcny-new-stamps" rows="&gt;=1"/>
+  <expect ref="legacy-table-times" rows="&gt;=1"/>
+  <compress id="bundle" file="rates-02.zip"><include ref="new-writers"/><include ref="new-writers-all-time"/><include ref="usdcny-new-stamps"/><include ref="legacy-table-times"/><include ref="legacy-dec7-by-asset-class"/></compress>
+</rules>
