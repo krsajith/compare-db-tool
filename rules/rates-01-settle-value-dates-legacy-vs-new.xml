@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="rates-01-settle-value-dates-legacy-vs-new">
+  <!-- Question: did any rate or price id (USDCNY and every other underlying) get missed in the migration, and does legacy hold
+       rates after 4 Dec? Per underlying_id: first date, last date, row count, rows from fromDate on, in legacy and in the target.
+       Legacy table dbsystemuat.underlying_settle_value_table (date column settlement_date); new opera.underlying_settle_value_table (value_date).
+       Read only. Run on the environment where the refresh failed with --target-env.
+       Compare: ids present in only one side, different last_date, different n_from (legacy more rows = missed). -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="fromDate" type="date" value="2026-11-01"/>
+  </parameters>
+
+  <sql id="usdcny-legacy" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT underlying_id, settlement_date AS value_date, settle_value
+    FROM dbsystemuat.underlying_settle_value_table
+    WHERE underlying_id = 'CR USDCNY Spot BGN' AND settlement_date >= :fromDate
+    ORDER BY settlement_date DESC
+  ]]></sql>
+
+  <sql id="usdcny-new" db="target" export="full"><![CDATA[
+    SELECT underlying_id, value_date, settle_value
+    FROM opera.underlying_settle_value_table
+    WHERE tenant_id = :tenant AND underlying_id = 'CR USDCNY Spot BGN' AND value_date >= :fromDate
+    ORDER BY value_date DESC
+  ]]></sql>
+
+  <sql id="by-id-legacy" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
+    SELECT underlying_id, MIN(settlement_date) AS first_date, MAX(settlement_date) AS last_date,
+           COUNT(*) AS n_all, SUM(settlement_date >= :fromDate) AS n_from
+    FROM dbsystemuat.underlying_settle_value_table
+    GROUP BY underlying_id
+    ORDER BY underlying_id
+  ]]></sql>
+
+  <sql id="by-id-new" db="target" timeout="1800" export="full"><![CDATA[
+    SELECT underlying_id, MIN(value_date) AS first_date, MAX(value_date) AS last_date,
+           COUNT(*) AS n_all, COUNT(*) FILTER (WHERE value_date >= :fromDate) AS n_from
+    FROM opera.underlying_settle_value_table
+    WHERE tenant_id = :tenant
+    GROUP BY underlying_id
+    ORDER BY underlying_id
+  ]]></sql>
+  <expect ref="usdcny-legacy" rows="&gt;=1" reason="legacy must hold USDCNY rates"/>
+  <expect ref="usdcny-new" rows="&gt;=1"/>
+  <expect ref="by-id-legacy" rows="&gt;=1"/>
+  <expect ref="by-id-new" rows="&gt;=1"/>
+  <compress id="bundle" file="rates-01.zip"><include ref="usdcny-legacy"/><include ref="usdcny-new"/><include ref="by-id-legacy"/><include ref="by-id-new"/></compress>
+</rules>
