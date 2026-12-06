@@ -28,7 +28,7 @@ SELECT 'no_primary_key_or_unique', t.relname, t.relname, pg_size_pretty(pg_total
        '-- check duplicates first: SELECT count(*) - count(DISTINCT <key cols>) FROM ' || quote_ident(:schema) || '.' || quote_ident(t.relname) || '; then ALTER TABLE ... ADD PRIMARY KEY (...) per the Liquibase changeset (uatv-01 lists the constraint if Liquibase defines one)'
 FROM t WHERE NOT t.scratch AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = t.oid AND (i.indisprimary OR i.indisunique) AND i.indisvalid)
 UNION ALL
-SELECT 'duplicate_index', t.relname, x.iname || '  (same as ' || (SELECT string_agg(y.iname, ', ') FROM ix y WHERE y.indrelid = x.indrelid AND y.sig = x.sig AND y.indexrelid <> x.indexrelid) || ')',
+SELECT 'duplicate_index', t.relname, x.iname::text || '  (same as ' || (SELECT string_agg(y.iname::text, ', ') FROM ix y WHERE y.indrelid = x.indrelid AND y.sig = x.sig AND y.indexrelid <> x.indexrelid) || ')',
        pg_size_pretty(x.sz),
        'DROP INDEX CONCURRENTLY IF EXISTS ' || quote_ident(:schema) || '.' || quote_ident(x.iname) || ';'
 FROM ix x JOIN t ON t.oid = x.indrelid
@@ -36,7 +36,7 @@ WHERE NOT x.is_con AND NOT x.in_ref AND EXISTS (
   SELECT 1 FROM ix y WHERE y.indrelid = x.indrelid AND y.sig = x.sig AND y.indexrelid <> x.indexrelid
     AND (y.is_con OR y.in_ref OR y.indexrelid < x.indexrelid))
 UNION ALL
-SELECT 'duplicate_in_liquibase_itself', t.relname, x.iname || ' = ' || y.iname, pg_size_pretty(x.sz),
+SELECT 'duplicate_in_liquibase_itself', t.relname, x.iname::text || ' = ' || y.iname::text, pg_size_pretty(x.sz),
        '-- review: both indexes are defined by Liquibase; dropping one needs a Liquibase change first'
 FROM ix x JOIN ix y ON y.indrelid = x.indrelid AND y.sig = x.sig AND y.indexrelid > x.indexrelid JOIN t ON t.oid = x.indrelid
 WHERE x.in_ref AND y.in_ref
