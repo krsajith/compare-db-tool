@@ -25,5 +25,5 @@ SELECT 'fk_without_leading_index', t.relname, t.est,
 FROM pg_constraint k JOIN t ON t.oid = k.conrelid
 WHERE k.contype = 'f' AND t.est > 100000
   AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = k.conrelid AND i.indisvalid
-                  AND (i.indkey::int2[])[0:cardinality(k.conkey)-1] = k.conkey)
+                  AND (i.indkey::int2[])[0 : array_length(k.conkey, 1) - 1] = k.conkey)
 ORDER BY 1, 3 DESC, 2

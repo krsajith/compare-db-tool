@@ -16,7 +16,7 @@ Set-Location -LiteralPath $PSScriptRoot
 if ($TargetEnv -match 'prod') { throw 'verify-uat.ps1 is for UAT. Refusing to run on a production datasource name.' }
 
 $quick = @('rules\uatv-01-structure-vs-liquibase.xml', 'rules\uatv-02-columns-vs-liquibase.xml', 'rules\uatv-03-index-health.xml',
-           'rules\uatv-04-stats-and-settings.xml', 'rules\lal-uat-03-verify.xml')
+           'rules\uatv-04-stats-and-settings.xml', 'rules\uatv-06-latest-active-lot.xml')
 $deepRules = @('rules\uatv-05-counts-legacy-vs-uat.xml')
 $runArgs = @{ Rules = $quick; Envs = @($TargetEnv) }
 if ($Deep) { $runArgs.Deep = $deepRules }
@@ -33,10 +33,11 @@ $tmp = Join-Path $batch.FullName '_unzipped'
 # CSV files of one rule (loose files and inside its zip)
 function Get-RuleCsv([string]$dir) {
     $files = @(Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.csv' -File | Where-Object { $_.Name -notin @('TIMINGS.csv', 'PARAMETERS.csv') })
+    if ($files.Count -gt 0) { return $files }          # loose files exist: the zip holds the same ones, do not read twice
     foreach ($z in @(Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.zip' -File)) {
         $to = Join-Path $tmp ($z.BaseName + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
         Expand-Archive -LiteralPath $z.FullName -DestinationPath $to -Force
-        $files += @(Get-ChildItem -LiteralPath $to -Recurse -Filter '*.csv' -File)
+        $files += @(Get-ChildItem -LiteralPath $to -Recurse -Filter '*.csv' -File | Where-Object { $_.Name -notin @('TIMINGS.csv', 'PARAMETERS.csv') })
     }
     $files
 }
@@ -100,7 +101,7 @@ $head = @(
     '-- CREATE/DROP INDEX CONCURRENTLY cannot run inside a transaction: execute these one by one (DBeaver auto-commit mode).',
     '-- Duplicate-key fixes (ADD PRIMARY KEY / UNIQUE) can fail when duplicates exist: the comment above each says what to count first.',
     '-- Order: columns, constraints, indexes, triggers, ANALYZE.', '')
-$ordered = $fix | Sort-Object { $p = $_.Split('|')[0]; if ($p -match 'column') { 1 } elseif ($p -match 'constraint|primary_key') { 2 } elseif ($p -match 'index') { 3 } elseif ($p -match 'trigger') { 4 } else { 5 } }, { $_ }
+$ordered = $fix | Select-Object -Unique | Sort-Object { $p = $_.Split('|')[0]; if ($p -match 'column') { 1 } elseif ($p -match 'constraint|primary_key') { 2 } elseif ($p -match 'index') { 3 } elseif ($p -match 'trigger') { 4 } else { 5 } }, { $_ }
 $body = foreach ($l in $ordered) { $p = $l.Split('|', 3); "-- [$($p[0])] $($p[1])`n$($p[2])" }
 Set-Content -LiteralPath $fixFile -Value ($head + $body) -Encoding UTF8
 

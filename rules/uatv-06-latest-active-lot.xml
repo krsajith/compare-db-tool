@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- uatv-06: latest_active_lot equals the reconcile rule for every tenant and BU (no missing, extra or different cache row). Read-only, about 80 s on UAT.
+     Taken from lal-uat-03-verify.xml without its fill-log and analyze-after-fill checks: those only apply to the UAT that ran lal-uat-02-fill. Planner statistics are in uatv-04. -->
+<rules name="uatv-06-latest-active-lot">
+  <sql id="drift" db="postgres-uat" export="full" timeout="1800"><![CDATA[
+    WITH cut AS (
+      SELECT v.tenant_id, v.business_unit, max(v.value_date) AS d
+      FROM opera.valuation_date_table v GROUP BY v.tenant_id, v.business_unit
+    ), expected AS (
+      SELECT DISTINCT ON (d.tenant_id, d.business_unit, d.trade_id) d.tenant_id, d.business_unit, d.trade_id, d.value_date, d.active_lots
+      FROM opera.deal_active_lots_table d
+      JOIN cut c ON c.tenant_id = d.tenant_id AND c.business_unit = d.business_unit AND d.value_date <= c.d
+      ORDER BY d.tenant_id, d.business_unit, d.trade_id, d.value_date DESC
+    ), actual AS (
+      SELECT l.tenant_id, l.business_unit, l.trade_id, l.value_date, l.active_lots FROM opera.latest_active_lot l
+    ), j AS (
+      SELECT coalesce(e.tenant_id, a.tenant_id) AS tenant_id, coalesce(e.business_unit, a.business_unit) AS business_unit,
+             e.trade_id AS e_trade, a.trade_id AS a_trade,
+             (e.value_date IS DISTINCT FROM a.value_date OR e.active_lots IS DISTINCT FROM a.active_lots) AS diff
+      FROM expected e
+      FULL JOIN actual a ON a.tenant_id = e.tenant_id AND a.business_unit = e.business_unit AND a.trade_id = e.trade_id
+    )
+    SELECT j.tenant_id, j.business_unit,
+           count(j.e_trade) AS expected_rows, count(j.a_trade) AS cache_rows,
+           count(*) FILTER (WHERE j.a_trade IS NULL) AS missing,
+           count(*) FILTER (WHERE j.e_trade IS NULL) AS extra,
+           count(*) FILTER (WHERE j.e_trade IS NOT NULL AND j.a_trade IS NOT NULL AND j.diff) AS different
+    FROM j GROUP BY j.tenant_id, j.business_unit ORDER BY j.tenant_id, j.business_unit
+  ]]></sql>
+  <expect ref="drift" rows="&gt;=1" reason="at least one BU checked"/>
+  <expect ref="drift" column="missing" each="true" equals="0" reason="no trade missing in any BU"/>
+  <expect ref="drift" column="extra" each="true" equals="0" reason="no extra cache row in any BU"/>
+  <expect ref="drift" column="different" each="true" equals="0" reason="no cache row with another date or lots"/>
+  <compress id="bundle" file="uatv-06-latest-active-lot.zip"><include ref="drift"/></compress>
+</rules>
