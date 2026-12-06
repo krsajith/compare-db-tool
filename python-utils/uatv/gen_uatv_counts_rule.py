@@ -6,6 +6,7 @@ src = pathlib.Path(r'D:\oga\migration-v2\verification\02_source_counts_mysql.sql
 q2 = src[src.index('-- QUERY 2'):]
 q2 = '\n'.join(l for l in q2.splitlines() if not l.startswith('--')).strip().rstrip(';')
 q2 = re.sub(r'\s*ORDER BY target_table, bu\s*$', '', q2)
+q2 = re.sub(r'FROM `([^`]+)`', r'FROM `dbsystemuat`.``', q2)
 assert ']]>' not in q2
 out = pathlib.Path(__file__).parent.parent.parent / 'rules' / 'uatv-05-counts-legacy-vs-uat.xml'
 TEMPLATE = r"""<?xml version="1.0" encoding="UTF-8"?>
