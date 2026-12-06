@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="rates-05-legacy-binlog-availability">
+  <!-- Question: can the time the 22 rows were written to legacy be read from the MySQL binary log? A legacy row has no write time, only the binary log has it.
+       This rule reads the settings that decide it: log_bin on or off, row or statement format, how long logs are kept, the server clock and time zones,
+       and the privileges of the connected user. It cannot read the log itself (that needs SHOW BINARY LOGS and mysqlbinlog). Read only, legacy only. -->
+  <sql id="binlog-settings" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT @@log_bin AS log_bin, @@binlog_format AS binlog_format, @@binlog_row_image AS row_image,
+           @@binlog_expire_logs_seconds AS expire_seconds, @@expire_logs_days AS expire_days,
+           @@log_bin_basename AS basename, @@server_id AS server_id, @@version AS version,
+           NOW() AS legacy_now, UTC_TIMESTAMP() AS legacy_utc, @@global.time_zone AS global_tz, @@system_time_zone AS system_tz,
+           CURRENT_USER() AS connected_user
+  ]]></sql>
+  <sql id="grants" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT grantee, privilege_type
+    FROM information_schema.user_privileges
+    WHERE privilege_type IN ('REPLICATION CLIENT','REPLICATION SLAVE','SUPER','BINLOG_ADMIN','ALL PRIVILEGES')
+       OR grantee = CURRENT_USER()
+    ORDER BY grantee, privilege_type
+  ]]></sql>
+  <sql id="table-times" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT table_name, create_time, update_time
+    FROM information_schema.tables
+    WHERE table_schema = 'dbsystemuat' AND table_name IN ('underlying_settle_value_table','cloned_underlying_settle_value_table')
+  ]]></sql>
+  <expect ref="binlog-settings" rows="1"/>
+  <compress id="bundle" file="rates-05.zip"><include ref="binlog-settings"/><include ref="grants"/><include ref="table-times"/></compress>
+</rules>
