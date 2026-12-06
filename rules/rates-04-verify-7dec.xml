@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="rates-04-verify-7dec">
+  <!-- Verify after rates-load-7dec: the 22 legacy rows dated 2026-12-07 exist in the target with the legacy values, and USDCNY 7 Dec is present.
+       Read only. Runs on the target env of the load. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="vd" type="date" value="2026-12-07"/>
+  </parameters>
+  <sql id="legacy-22" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT underlying_id, value_date, settle_value
+    FROM dbsystemuat.underlying_settle_value_table
+    WHERE value_date = :vd AND underlying_id IN ('CM BO F27','CM BO H27','CM BO K27','CM BO N27','CM BO U27','CM BO Z26','CM KO F27','CM KO G27','CM KO H27','CM KO K27','CM KO N27','CM KO U27','CM LHD N27','CM RS H27','CM S  F27','CM SM Z26','CR USDCAD Spot BGN','CR USDCNH Spot BGN','CR USDCNN Spot BGN','CR USDCNY Spot BGN','CR USDMYR Spot BGN','CR USDUSD Spot')
+    ORDER BY underlying_id
+  ]]></sql>
+  <sql id="target-22" db="target" export="full"><![CDATA[
+    SELECT underlying_id, value_date, settle_value
+    FROM opera.underlying_settle_value_table
+    WHERE tenant_id = :tenant AND value_date = :vd AND underlying_id IN ('CM BO F27','CM BO H27','CM BO K27','CM BO N27','CM BO U27','CM BO Z26','CM KO F27','CM KO G27','CM KO H27','CM KO K27','CM KO N27','CM KO U27','CM LHD N27','CM RS H27','CM S  F27','CM SM Z26','CR USDCAD Spot BGN','CR USDCNH Spot BGN','CR USDCNN Spot BGN','CR USDCNY Spot BGN','CR USDMYR Spot BGN','CR USDUSD Spot')
+    ORDER BY underlying_id
+  ]]></sql>
+  <sql id="usdcny" db="target" export="full"><![CDATA[
+    SELECT underlying_id, value_date, settle_value, created_by, created_timestamp
+    FROM opera.underlying_settle_value_table
+    WHERE tenant_id = :tenant AND underlying_id = 'CR USDCNY Spot BGN' AND value_date = :vd
+  ]]></sql>
+  <compare id="cmp" source="legacy-22" target="target-22"><key columns="underlying_id,value_date"/></compare>
+  <expect ref="legacy-22" rows="22"/>
+  <expect ref="target-22" rows="22" reason="all 22 rows present in the target"/>
+  <expect ref="usdcny" rows="1" reason="USDCNY 7 Dec present, the recon CNY conversion can run"/>
+  <compress id="bundle" file="rates-04.zip"><include ref="legacy-22"/><include ref="target-22"/><include ref="usdcny"/></compress>
+</rules>

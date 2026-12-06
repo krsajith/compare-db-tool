@@ -1,0 +1,47 @@
+{
+  "name": "rates-load-7dec-uat",
+  "db": "postgres-uat",
+  "backupSchema": "parity_work",
+  "description": "Loads the 22 legacy underlying_settle_value_table rows dated 2026-12-07 that the migration extract of 2026-12-04 18:42 did not contain (6 FX rates incl CR USDCNY Spot BGN, 16 commodity prices). Found by rules rates-01 and rates-02 (same 22 on dev and UAT). Source = legacy dbsystemuat.underlying_settle_value_table by value_date and the 22 ids; insert only; the scope (created_by rates-catchup-2026-12-06) must be empty before, so a second run is refused. Preview first, then add the apply flag; verify rule rates-04-verify-7dec.xml runs after. Undo: the undo rule written next to the result.",
+  "params": {
+    "vd": {
+      "type": "date",
+      "value": "2026-12-07"
+    }
+  },
+  "steps": [
+    {
+      "id": "rates7dec",
+      "note": "Exactly the 22 keys found missing. Rows are copied as legacy holds them (value_date is the legacy primary key).",
+      "table": "opera.underlying_settle_value_table",
+      "where": "tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND created_by = 'rates-catchup-2026-12-06'",
+      "key": [
+        "underlying_id",
+        "value_date"
+      ],
+      "source": {
+        "db": "mysql-oprdb02",
+        "sql": "SELECT asset_class, underlying_id, value_date, settle_value, risk_free_rate, div_yield, settlement_date FROM dbsystemuat.underlying_settle_value_table WHERE value_date = :vd AND underlying_id IN ('CM BO F27','CM BO H27','CM BO K27','CM BO N27','CM BO U27','CM BO Z26','CM KO F27','CM KO G27','CM KO H27','CM KO K27','CM KO N27','CM KO U27','CM LHD N27','CM RS H27','CM S  F27','CM SM Z26','CR USDCAD Spot BGN','CR USDCNH Spot BGN','CR USDCNN Spot BGN','CR USDCNY Spot BGN','CR USDMYR Spot BGN','CR USDUSD Spot') ORDER BY underlying_id"
+      },
+      "constants": {
+        "uuid": "$uuid",
+        "tenant_id": "227cd5f5-4498-4dba-bda9-05b8edc41113",
+        "created_by": "rates-catchup-2026-12-06",
+        "created_timestamp": "$now",
+        "updated_by": "rates-catchup-2026-12-06",
+        "updated_timestamp": "$now"
+      },
+      "expect": {
+        "targetBefore": "0",
+        "source": "22",
+        "inserted": "22",
+        "targetAfter": "22"
+      }
+    }
+  ],
+  "verify": [
+    {
+      "rule": "rates-04-verify-7dec.xml"
+    }
+  ]
+}

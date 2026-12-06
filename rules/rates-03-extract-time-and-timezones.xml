@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="rates-03-extract-time-and-timezones">
+  <!-- Question: exactly when was legacy read for the migration, in which clock, and can the time legacy wrote the 22 rows be found?
+       Target side: the load stamp of the migration rows of underlying_settle_value_table (every row carries the NOW() of the one legacy SELECT, so this is the
+       extract start in the legacy server clock), the target clock and time zone, and the column type. Legacy side: server clock and time zones, binary log
+       state, last write of the tables. Legacy rows have no write time of their own, so the 22 rows can only be dated through the binary log if it is on.
+       Read only. Run on dev and on UAT. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+  <sql id="target-load-stamp" db="target" export="full"><![CDATA[
+    SELECT created_by, MIN(created_timestamp) AS first_stamp, MAX(created_timestamp) AS last_stamp,
+           COUNT(DISTINCT created_timestamp) AS distinct_stamps, COUNT(*) AS n_rows,
+           MIN(value_date) AS min_value_date, MAX(value_date) AS max_value_date
+    FROM opera.underlying_settle_value_table
+    WHERE tenant_id = :tenant
+    GROUP BY created_by
+    ORDER BY 2
+  ]]></sql>
+  <sql id="target-clock" db="target" export="full"><![CDATA[
+    SELECT now() AS target_now, current_setting('TimeZone') AS target_timezone,
+           (SELECT data_type FROM information_schema.columns WHERE table_schema='opera' AND table_name='underlying_settle_value_table' AND column_name='created_timestamp') AS created_timestamp_type
+  ]]></sql>
+  <sql id="target-other-tables-load-stamp" db="target" export="full"><![CDATA[
+    SELECT 'cloned_underlying_settle_value_table' AS tbl, MIN(created_timestamp) AS first_stamp, MAX(created_timestamp) AS last_stamp, COUNT(*) AS n_rows
+    FROM opera.cloned_underlying_settle_value_table WHERE tenant_id = :tenant AND created_by = 'migration'
+    UNION ALL
+    SELECT 'security_settlement_value_table', MIN(created_timestamp), MAX(created_timestamp), COUNT(*)
+    FROM opera.security_settlement_value_table WHERE tenant_id = :tenant AND created_by = 'migration'
+  ]]></sql>
+  <sql id="legacy-clock" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT NOW() AS legacy_now, UTC_TIMESTAMP() AS legacy_utc, @@global.time_zone AS global_tz, @@session.time_zone AS session_tz,
+           @@system_time_zone AS system_tz, @@log_bin AS log_bin, @@binlog_expire_logs_seconds AS binlog_expire_seconds
+  ]]></sql>
+  <sql id="legacy-table-times" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT table_name, table_rows, create_time, update_time
+    FROM information_schema.tables
+    WHERE table_schema = 'dbsystemuat' AND table_name IN ('underlying_settle_value_table','cloned_underlying_settle_value_table','security_settlement_value_table')
+  ]]></sql>
+  <expect ref="target-load-stamp" rows="&gt;=1"/>
+  <expect ref="target-clock" rows="1"/>
+  <expect ref="legacy-clock" rows="1"/>
+  <compress id="bundle" file="rates-03.zip"><include ref="target-load-stamp"/><include ref="target-clock"/><include ref="target-other-tables-load-stamp"/><include ref="legacy-clock"/><include ref="legacy-table-times"/></compress>
+</rules>
