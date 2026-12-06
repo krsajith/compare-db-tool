@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- uatv-03: index health of UAT, catalog only. FAIL list ("problems"): invalid indexes, tables with no primary key or unique index, duplicate indexes (same columns, same predicate).
+     WARN list ("warnings", never fails): big tables (over 100k estimated rows) with no index that starts with tenant_id, with updated_timestamp but no index on it, foreign keys without an index.
+     Warnings depend on planner estimates: run uatv-04 (stats) first, or ANALYZE, otherwise estimated rows are 0 after a restore.
+     Duplicate-index fixes drop the later of the two: look at both before dropping (the Liquibase reference may name the other one).
+     Run: compare.ps1 with the rules flag on this file and target-env postgres-uat -->
+<rules name="uatv-03-index-health">
+  <parameters>
+    <param name="schema" type="string" value="opera"/>
+  </parameters>
+  <sql id="problems" db="target" timeout="300" export="full"><![CDATA[
+WITH t AS (
+  SELECT c.oid, c.relname, c.reltuples::bigint AS est
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = :schema AND c.relkind IN ('r','p') AND NOT c.relispartition
+    AND c.relname !~* '(^|_)(bkp|backup|bak|old|temp|tmp)(_|$|[0-9])|bkp|backup|_bak|typefix_[0-9]|mig_check|^parity_|^change_'
+)
+SELECT 'invalid_index' AS problem, t.relname AS table_name, ic.relname AS object,
+       'DROP INDEX CONCURRENTLY IF EXISTS ' || quote_ident(:schema) || '.' || quote_ident(ic.relname) || '; -- then recreate from: ' || pg_get_indexdef(i.indexrelid) AS fix_sql
+FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid JOIN t ON t.oid = i.indrelid
+WHERE NOT i.indisvalid OR NOT i.indisready
+UNION ALL
+SELECT 'no_primary_key_or_unique', t.relname, t.relname,
+       '-- check duplicates first: SELECT count(*) - count(DISTINCT <key cols>) FROM ' || quote_ident(:schema) || '.' || quote_ident(t.relname) || '; then ALTER TABLE ... ADD PRIMARY KEY (...) per the Liquibase changeset'
+FROM t WHERE NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = t.oid AND (i.indisprimary OR i.indisunique) AND i.indisvalid)
+UNION ALL
+SELECT 'duplicate_index', t.relname, ic.relname || ' = ' || ic2.relname,
+       'DROP INDEX CONCURRENTLY IF EXISTS ' || quote_ident(:schema) || '.' || quote_ident(ic2.relname) || ';'
+FROM pg_index i
+JOIN pg_index i2 ON i2.indrelid = i.indrelid AND i2.indexrelid > i.indexrelid
+  AND i2.indkey::text = i.indkey::text AND i2.indclass::text = i.indclass::text AND i2.indoption::text = i.indoption::text
+  AND coalesce(pg_get_expr(i2.indpred, i2.indrelid),'') = coalesce(pg_get_expr(i.indpred, i.indrelid),'')
+  AND coalesce(pg_get_expr(i2.indexprs, i2.indrelid),'') = coalesce(pg_get_expr(i.indexprs, i.indrelid),'')
+  AND i2.indisunique = i.indisunique
+JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_class ic2 ON ic2.oid = i2.indexrelid JOIN t ON t.oid = i.indrelid
+WHERE NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i2.indexrelid)
+ORDER BY 1, 2, 3
+
+  ]]></sql>
+  <sql id="warnings" db="target" timeout="300" export="full"><![CDATA[
+WITH t AS (
+  SELECT c.oid, c.relname, c.reltuples::bigint AS est
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = :schema AND c.relkind IN ('r','p') AND NOT c.relispartition
+    AND c.relname !~* '(^|_)(bkp|backup|bak|old|temp|tmp)(_|$|[0-9])|bkp|backup|_bak|typefix_[0-9]|mig_check|^parity_|^change_'
+)
+SELECT 'tenant_id_not_leading_in_any_index' AS problem, t.relname AS table_name, t.est AS est_rows,
+       '-- add (tenant_id, <filter cols>) index only if queries filter by tenant_id first; see Liquibase reference' AS note
+FROM t WHERE t.est > 100000
+  AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = t.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
+  AND NOT EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+                  WHERE i.indrelid = t.oid AND a.attname = 'tenant_id' AND i.indisvalid)
+UNION ALL
+SELECT 'updated_timestamp_not_indexed', t.relname, t.est,
+       'CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_' || t.relname || '_tenant_updated ON ' || quote_ident(:schema) || '.' || quote_ident(t.relname) || ' (tenant_id, updated_timestamp DESC);'
+FROM t WHERE t.est > 100000
+  AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = t.oid AND a.attname = 'updated_timestamp' AND NOT a.attisdropped)
+  AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = t.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
+  AND NOT EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+                  WHERE i.indrelid = t.oid AND a.attname = 'updated_timestamp' AND i.indisvalid)
+UNION ALL
+SELECT 'fk_without_leading_index', t.relname, t.est,
+       'CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_' || t.relname || '_' || k.conname || ' ON ' || quote_ident(:schema) || '.' || quote_ident(t.relname) || ' (' ||
+       (SELECT string_agg(quote_ident(a.attname), ',' ORDER BY x.ord) FROM unnest(k.conkey) WITH ORDINALITY x(attnum, ord) JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = x.attnum) || ');'
+FROM pg_constraint k JOIN t ON t.oid = k.conrelid
+WHERE k.contype = 'f' AND t.est > 100000
+  AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = k.conrelid AND i.indisvalid
+                  AND (i.indkey::int2[])[0:cardinality(k.conkey)-1] = k.conkey)
+ORDER BY 1, 3 DESC, 2
+
+  ]]></sql>
+  <expect ref="problems" rows="0" reason="no invalid index, no table without a key, no duplicate index"/>
+  <compress id="bundle" file="uatv-03-index-health.zip"><include ref="problems"/><include ref="warnings"/></compress>
+</rules>

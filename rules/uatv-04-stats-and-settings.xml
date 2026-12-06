@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- uatv-04-stats: planner statistics and settings of UAT, catalog only. FAIL list ("stale"): tables over 10k rows never analyzed, with over 20 percent dead tuples, or whose
+     live-row count is 3 times off the planner estimate (a fresh bulk load without ANALYZE is the usual cause of slow queries). fix_sql = ANALYZE / VACUUM (ANALYZE) per table.
+     "info": server settings, search_path per role (the loader role must not pin a migration schema), the 30 biggest tables with index size.
+     Run: compare.ps1 with the rules flag on this file and target-env postgres-uat -->
+<rules name="uatv-04-stats-and-settings">
+  <parameters>
+    <param name="schema" type="string" value="opera"/>
+  </parameters>
+  <sql id="stale" db="target" timeout="300" export="full"><![CDATA[
+SELECT CASE WHEN c.reltuples < 0 OR (s.last_analyze IS NULL AND s.last_autoanalyze IS NULL) THEN 'never_analyzed'
+            WHEN s.n_dead_tup > 100000 AND s.n_dead_tup > 0.2 * greatest(s.n_live_tup, 1) THEN 'dead_tuples_over_20_percent'
+            ELSE 'estimate_off_by_factor_3' END AS problem,
+       c.relname AS table_name, s.n_live_tup AS live_rows, s.n_dead_tup AS dead_rows, c.reltuples::bigint AS planner_estimate,
+       pg_size_pretty(pg_total_relation_size(c.oid)) AS total_size,
+       coalesce(greatest(s.last_analyze, s.last_autoanalyze)::text, 'never') AS last_analyzed,
+       CASE WHEN s.n_dead_tup > 100000 AND s.n_dead_tup > 0.2 * greatest(s.n_live_tup, 1)
+            THEN 'VACUUM (ANALYZE) ' ELSE 'ANALYZE ' END || quote_ident(:schema) || '.' || quote_ident(c.relname) || ';' AS fix_sql
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_stat_user_tables s ON s.relid = c.oid
+WHERE n.nspname = :schema AND c.relkind IN ('r','p') AND NOT c.relispartition
+  AND c.relname !~* '(^|_)(bkp|backup|bak|old|temp|tmp)(_|$|[0-9])|bkp|backup|_bak|typefix_[0-9]|mig_check|^parity_|^change_'
+  AND s.n_live_tup > 10000
+  AND ( c.reltuples < 0 OR (s.last_analyze IS NULL AND s.last_autoanalyze IS NULL)
+        OR (s.n_dead_tup > 100000 AND s.n_dead_tup > 0.2 * greatest(s.n_live_tup, 1))
+        OR (c.reltuples > 0 AND (s.n_live_tup > 3 * c.reltuples OR s.n_live_tup * 3 < c.reltuples)) )
+ORDER BY pg_total_relation_size(c.oid) DESC
+
+  ]]></sql>
+  <sql id="info" db="target" timeout="300" export="full"><![CDATA[
+SELECT 'setting' AS kind, name AS item, setting || coalesce(unit, '') AS value, '' AS extra FROM pg_settings
+WHERE name IN ('server_version','shared_buffers','effective_cache_size','work_mem','maintenance_work_mem','random_page_cost','max_parallel_workers_per_gather','autovacuum','autovacuum_vacuum_scale_factor','autovacuum_analyze_scale_factor','default_statistics_target','jit')
+UNION ALL
+SELECT 'role_search_path', coalesce(r.rolname, '(database default)'), array_to_string(d.setconfig, ' | '), ''
+FROM pg_db_role_setting d LEFT JOIN pg_roles r ON r.oid = d.setrole WHERE d.setdatabase IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+UNION ALL
+SELECT * FROM (SELECT 'top_table_size', c.relname, pg_size_pretty(pg_total_relation_size(c.oid)),
+       'rows~' || c.reltuples::bigint || ' indexes=' || pg_size_pretty(pg_indexes_size(c.oid))
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = :schema AND c.relkind IN ('r','p') AND NOT c.relispartition
+ORDER BY pg_total_relation_size(c.oid) DESC LIMIT 30) z
+
+  ]]></sql>
+  <expect ref="stale" rows="0" reason="every big table has fresh planner statistics and no dead-tuple pile"/>
+  <compress id="bundle" file="uatv-04-stats-and-settings.zip"><include ref="stale"/><include ref="info"/></compress>
+</rules>
