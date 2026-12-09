@@ -19,8 +19,8 @@ ORDER BY ROUTINE_NAME
 
   <sql id="views" db="mysql-oprdb02" timeout="300" export="full"><![CDATA[
 SELECT TABLE_NAME,
-       VIEW_DEFINITION REGEXP 'case when \\(`[a-z_]*`\\.`is_fixing_done` = 1\\) then' AS mtm_case_on_fixing_any_status,
-       VIEW_DEFINITION REGEXP 'if\\(\\(`[a-z_]*`\\.`is_fixing_done` = 1\\),`[a-z_]*`\\.`fx_nc_factor`,`[a-z_]*`\\.`curr_mult1`\\)' AS curr_mult1_is_fx_when_fixed,
+       VIEW_DEFINITION REGEXP 'case when .`[a-z_]*`.`is_fixing_done` = 1. then' AS mtm_case_on_fixing_any_status,
+       VIEW_DEFINITION REGEXP 'if..`[a-z_]*`.`is_fixing_done` = 1.,`[a-z_]*`.`fx_nc_factor`,`[a-z_]*`.`curr_mult1`.' AS curr_mult1_is_fx_when_fixed,
        VIEW_DEFINITION REGEXP '`deal_status` = .dead.[^)]{0,60}`is_fixing_done` = 1' AS dead_and_fixing_condition,
        CHAR_LENGTH(VIEW_DEFINITION) AS definition_chars
 FROM information_schema.VIEWS

@@ -8,7 +8,7 @@
 SELECT ROUTINE_NAME, LAST_ALTERED, CHAR_LENGTH(ROUTINE_DEFINITION) AS chars, ROUTINE_DEFINITION
 FROM information_schema.ROUTINES
 WHERE ROUTINE_SCHEMA = 'dbsystemuat'
-  AND ROUTINE_NAME LIKE 'sp\_helper\_settle\_p\_and\_g\_cache\_table\_creation%'
+  AND ROUTINE_NAME LIKE 'sp_helper_settle_p_and_g_cache_table_creation%'
 ORDER BY ROUTINE_NAME
   ]]></sql>
 
@@ -16,7 +16,7 @@ ORDER BY ROUTINE_NAME
 SELECT TABLE_NAME, CHAR_LENGTH(VIEW_DEFINITION) AS chars, VIEW_DEFINITION
 FROM information_schema.VIEWS
 WHERE TABLE_SCHEMA = 'dbsystemuat'
-  AND TABLE_NAME LIKE 'helper\_settle\_pricing\_subportfoliovalues\_view%'
+  AND TABLE_NAME LIKE 'helper_settle_pricing_subportfoliovalues_view%'
 ORDER BY TABLE_NAME
   ]]></sql>
 

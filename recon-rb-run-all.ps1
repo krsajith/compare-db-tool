@@ -60,10 +60,11 @@ $summary.Add("recon-rb-run-all  started $stamp  envs: $($Envs -join ',')  legacy
 $worst = 0
 
 # 1. validate offline (no database access)
-foreach ($r in ($plan | Select-Object -ExpandProperty Rule -Unique)) {
-  & .\compare.ps1 --rules "rules\$r.xml" --validate | Out-Null
+foreach ($p in ($plan | Sort-Object Rule, Label -Unique)) {
+  $r = $p.Rule
+  & .\compare.ps1 --rules "rules\$r.xml" --validate @($p.Args) | Out-Null
   if ($LASTEXITCODE -ne 0) {
-    Write-Host "validate FAILED for $r (exit $LASTEXITCODE), nothing was run" -ForegroundColor Red
+    Write-Host "validate FAILED for $r ($($p.Label), exit $LASTEXITCODE), nothing was run" -ForegroundColor Red
     Remove-Item -Recurse -Force $stage
     exit 2
   }
