@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-mktimpact-03-store-structure">
+  <!-- 10 Dec 2026: structure of market_impact_pnl_store_table in this environment. Read only.
+       Review of PR 366 says the Liquibase create changeSet has no tenant_id column and a unique key without tenant.
+       columns : column list with types
+       keys    : unique and primary key constraints and all indexes
+       tenants : rows and dates per business unit (tenant_id may not exist, so not grouped) (shows the retention actually kept)
+       triggers: triggers still on recon_settle_snapshot and the deployed sync function text length -->
+  <sql id="columns" db="target" timeout="60" export="full"><![CDATA[
+SELECT ordinal_position, column_name, data_type, character_maximum_length, is_nullable
+FROM information_schema.columns
+WHERE table_schema = 'opera' AND table_name = 'market_impact_pnl_store_table'
+ORDER BY ordinal_position
+  ]]></sql>
+
+  <sql id="keys" db="target" timeout="60" export="full"><![CDATA[
+SELECT 'constraint' AS kind, conname AS name, pg_get_constraintdef(oid) AS definition
+FROM pg_constraint WHERE conrelid = 'opera.market_impact_pnl_store_table'::regclass
+UNION ALL
+SELECT 'index', indexname, indexdef FROM pg_indexes WHERE schemaname = 'opera' AND tablename = 'market_impact_pnl_store_table'
+ORDER BY 1, 2
+  ]]></sql>
+
+  <sql id="tenants" db="target" timeout="120" export="full"><![CDATA[
+SELECT business_unit, count(*) AS row_count, count(DISTINCT "date") AS dates, min("date") AS first_date, max("date") AS last_date
+FROM opera.market_impact_pnl_store_table
+GROUP BY business_unit
+ORDER BY business_unit
+  ]]></sql>
+
+  <sql id="triggers" db="target" timeout="60" export="full"><![CDATA[
+SELECT 'trigger' AS kind, tgname AS name, tgrelid::regclass::text AS on_table
+FROM pg_trigger WHERE NOT tgisinternal AND tgname LIKE '%market_impact%'
+UNION ALL
+SELECT 'function', proname, length(prosrc)::text FROM pg_proc WHERE pronamespace = 'opera'::regnamespace AND proname LIKE 'fn_sync_market_impact%'
+ORDER BY 1, 2
+  ]]></sql>
+
+  <expect ref="columns" rows="&gt;=1" reason="table exists"/>
+  <expect ref="keys" rows="&gt;=0"/>
+  <expect ref="tenants" rows="&gt;=0"/>
+  <expect ref="triggers" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-mktimpact-03.zip"><include ref="columns"/><include ref="keys"/><include ref="tenants"/><include ref="triggers"/></compress>
+</rules>
