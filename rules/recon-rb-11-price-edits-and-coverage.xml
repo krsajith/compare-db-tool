@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-rb-11-price-edits-and-coverage">
+  <!-- Question (9 Dec 2026): (a) dev settlement_price_table has 86,753 rows updated by a person on 8 Dec, UAT has none: which value dates, and do dev and UAT still agree?
+       (b) the securities behind the NULL mtm_nc rows (RBC, GPC, RMC): do they have a price at value date 7 Dec, 4 Dec, 3 Dec, or none at all?
+       Read only, db target (postgres-dev or postgres-uat), no MySQL. Run on BOTH environments and compare the numbers.
+       edits:    per value date 3, 4, 7 Dec: row count, sum of settlement_price (same sum on dev and UAT = same prices), rows with updated_by other than migration, and the editors.
+       coverage: per BU, distinct securities with mtm_nc NULL in the latest published run, and how many of them have a price row at 7 Dec / 4 Dec / 3 Dec / any date.
+       A big 'price at 4 Dec but not 7 Dec' count means 7 Dec prices are missing (data load). 'No price at any date' means a mapping or security id problem instead. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="edits" db="target" timeout="1800" export="full"><![CDATA[
+SELECT p.value_date, count(*) AS row_count, round(sum(p.settlement_price)::numeric, 4) AS sum_price,
+       count(*) FILTER (WHERE p.updated_by IS NOT NULL AND p.updated_by <> 'migration') AS edited_rows,
+       string_agg(DISTINCT p.updated_by, ', ') FILTER (WHERE p.updated_by IS NOT NULL AND p.updated_by <> 'migration') AS editors,
+       min(p.updated_timestamp) FILTER (WHERE p.updated_by IS NOT NULL AND p.updated_by <> 'migration') AS first_edit,
+       max(p.updated_timestamp) FILTER (WHERE p.updated_by IS NOT NULL AND p.updated_by <> 'migration') AS last_edit
+FROM opera.settlement_price_table p
+WHERE p.tenant_id = :tenant AND p.value_date BETWEEN DATE '2026-12-03' AND DATE '2026-12-08'
+GROUP BY p.value_date
+ORDER BY p.value_date
+  ]]></sql>
+
+  <sql id="coverage" db="target" timeout="3600" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBC','GPC','RMC')
+  ORDER BY business_unit, settlement_date DESC
+), n AS (
+  SELECT DISTINCT ptr.bu, x.security_id
+  FROM ptr JOIN opera.recon_settle_snapshot x ON x.run_id = ptr.rid AND x.tenant_id = :tenant AND x.business_unit = ptr.bu
+  WHERE x.mtm_nc IS NULL AND x.security_id IS NOT NULL
+)
+SELECT n.bu, count(*) AS securities_with_null_mtm,
+       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM opera.settlement_price_table p WHERE p.tenant_id = :tenant AND p.security_id = n.security_id AND p.value_date = DATE '2026-12-07')) AS price_at_7dec,
+       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM opera.settlement_price_table p WHERE p.tenant_id = :tenant AND p.security_id = n.security_id AND p.value_date = DATE '2026-12-04')) AS price_at_4dec,
+       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM opera.settlement_price_table p WHERE p.tenant_id = :tenant AND p.security_id = n.security_id AND p.value_date = DATE '2026-12-03')) AS price_at_3dec,
+       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM opera.settlement_price_table p WHERE p.tenant_id = :tenant AND p.security_id = n.security_id)) AS price_any_date
+FROM n
+GROUP BY n.bu
+ORDER BY n.bu
+  ]]></sql>
+
+  <expect ref="edits" rows="&gt;=0"/>
+  <expect ref="coverage" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-rb-11.zip"><include ref="edits"/><include ref="coverage"/></compress>
+</rules>
