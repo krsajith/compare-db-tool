@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-mktimpact-01-legacy-writer">
+  <!-- 9 Dec 2026: what fills market_impact_pnl_store_table_<bu> in legacy MySQL? Read only.
+       routines / triggers / events : every stored object of dbsystemuat whose text names the store, with the text
+       dates : dates and rows held per BU -->
+  <sql id="routines" db="mysql-oprdb02" timeout="300" export="full"><![CDATA[
+    SELECT routine_name, routine_type, last_altered, routine_definition
+    FROM information_schema.routines
+    WHERE routine_schema = 'dbsystemuat' AND LOWER(routine_definition) LIKE '%market_impact_pnl_store%'
+    ORDER BY routine_name
+  ]]></sql>
+
+  <sql id="triggers" db="mysql-oprdb02" timeout="300" export="full"><![CDATA[
+    SELECT trigger_name, event_manipulation, event_object_table, action_timing, action_statement
+    FROM information_schema.triggers
+    WHERE trigger_schema = 'dbsystemuat' AND LOWER(action_statement) LIKE '%market_impact_pnl_store%'
+    ORDER BY trigger_name
+  ]]></sql>
+
+  <sql id="events" db="mysql-oprdb02" timeout="300" export="full"><![CDATA[
+    SELECT event_name, status, interval_value, interval_field, last_executed, event_definition
+    FROM information_schema.events
+    WHERE event_schema = 'dbsystemuat' AND LOWER(event_definition) LIKE '%market_impact%'
+    ORDER BY event_name
+  ]]></sql>
+
+  <sql id="dates" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT 'cfs' AS bu, `date`, COUNT(*) AS row_count FROM dbsystemuat.market_impact_pnl_store_table_cfs GROUP BY `date`
+    UNION ALL SELECT 'cto', `date`, COUNT(*) FROM dbsystemuat.market_impact_pnl_store_table_cto GROUP BY `date`
+    UNION ALL SELECT 'orm', `date`, COUNT(*) FROM dbsystemuat.market_impact_pnl_store_table_orm GROUP BY `date`
+    UNION ALL SELECT 'rba', `date`, COUNT(*) FROM dbsystemuat.market_impact_pnl_store_table_rba GROUP BY `date`
+    UNION ALL SELECT 'rbc', `date`, COUNT(*) FROM dbsystemuat.market_impact_pnl_store_table_rbc GROUP BY `date`
+    UNION ALL SELECT 'rmc', `date`, COUNT(*) FROM dbsystemuat.market_impact_pnl_store_table_rmc GROUP BY `date`
+    ORDER BY 1, 2
+  ]]></sql>
+
+  <expect ref="routines" rows="&gt;=0"/>
+  <expect ref="triggers" rows="&gt;=0"/>
+  <expect ref="events" rows="&gt;=0"/>
+  <expect ref="dates" rows="&gt;=1"/>
+  <compress id="bundle" file="recon-mktimpact-01.zip"><include ref="routines"/><include ref="triggers"/><include ref="events"/><include ref="dates"/></compress>
+</rules>
