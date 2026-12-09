@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-gap-03-history-stores-and-dev-runs">
+  <!-- 9 Dec 2026, follow up to recon-gap-01 and 02. Read only.
+       1. How many older dates do the legacy EOD report stores and market impact stores hold, and what does the new database hold?
+       2. Dev recon runs for CFS and RMC: how long did they take, did they fail, was anything published?
+       3. Why did G1 and ORM-LIST show no rows: CR USDINN and ORM list trades in the published snapshot, by fixing flag and multiplier type. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="since" type="date" expr="#minusDays(#today(), 9)"/>
+  </parameters>
+
+  <sql id="legacy-eod-stores" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT 'dripping_eod_report_store_table_cfs' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.dripping_eod_report_store_table_cfs
+    UNION ALL SELECT 'dripping_eod_report_store_table_orm' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.dripping_eod_report_store_table_orm
+    UNION ALL SELECT 'dripping_eod_report_store_table_rmc' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.dripping_eod_report_store_table_rmc
+    UNION ALL SELECT 'dripping_eod_report_store_table_rov' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.dripping_eod_report_store_table_rov
+    UNION ALL SELECT 'dripping_monthend_eod_report_store_table_cfs' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.dripping_monthend_eod_report_store_table_cfs
+    UNION ALL SELECT 'dripping_monthend_eod_report_store_table_orm' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.dripping_monthend_eod_report_store_table_orm
+    UNION ALL SELECT 'dripping_monthend_eod_report_store_table_rmc' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.dripping_monthend_eod_report_store_table_rmc
+    UNION ALL SELECT 'dripping_monthend_eod_report_store_table_rov' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.dripping_monthend_eod_report_store_table_rov
+    UNION ALL SELECT 'dripping_oil_eod_report_store_table_cfs' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.dripping_oil_eod_report_store_table_cfs
+    UNION ALL SELECT 'dripping_oil_eod_report_store_table_orm' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.dripping_oil_eod_report_store_table_orm
+    UNION ALL SELECT 'dripping_oil_eod_report_store_table_rmc' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.dripping_oil_eod_report_store_table_rmc
+    UNION ALL SELECT 'dripping_oil_eod_report_store_table_rov' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.dripping_oil_eod_report_store_table_rov
+    UNION ALL SELECT 'eod_report_store_table_cfs' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.eod_report_store_table_cfs
+    UNION ALL SELECT 'eod_report_store_table_orm' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.eod_report_store_table_orm
+    UNION ALL SELECT 'eod_report_store_table_rmc' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.eod_report_store_table_rmc
+    UNION ALL SELECT 'eod_report_store_table_rov' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.eod_report_store_table_rov
+    UNION ALL SELECT 'oil_eod_report_store_table_cfs' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.oil_eod_report_store_table_cfs
+    UNION ALL SELECT 'oil_eod_report_store_table_orm' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.oil_eod_report_store_table_orm
+    UNION ALL SELECT 'oil_eod_report_store_table_rmc' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.oil_eod_report_store_table_rmc
+    UNION ALL SELECT 'oil_eod_report_store_table_rov' AS table_name, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM dbsystemuat.oil_eod_report_store_table_rov
+  ]]></sql>
+
+  <sql id="legacy-market-impact" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT 'market_impact_pnl_store_table_cfs' AS table_name, count(*) AS row_count, count(DISTINCT `date`) AS dates, min(`date`) AS first_date, max(`date`) AS last_date FROM dbsystemuat.market_impact_pnl_store_table_cfs
+    UNION ALL SELECT 'market_impact_pnl_store_table_cto' AS table_name, count(*) AS row_count, count(DISTINCT `date`) AS dates, min(`date`) AS first_date, max(`date`) AS last_date FROM dbsystemuat.market_impact_pnl_store_table_cto
+    UNION ALL SELECT 'market_impact_pnl_store_table_orm' AS table_name, count(*) AS row_count, count(DISTINCT `date`) AS dates, min(`date`) AS first_date, max(`date`) AS last_date FROM dbsystemuat.market_impact_pnl_store_table_orm
+    UNION ALL SELECT 'market_impact_pnl_store_table_rba' AS table_name, count(*) AS row_count, count(DISTINCT `date`) AS dates, min(`date`) AS first_date, max(`date`) AS last_date FROM dbsystemuat.market_impact_pnl_store_table_rba
+    UNION ALL SELECT 'market_impact_pnl_store_table_rbc' AS table_name, count(*) AS row_count, count(DISTINCT `date`) AS dates, min(`date`) AS first_date, max(`date`) AS last_date FROM dbsystemuat.market_impact_pnl_store_table_rbc
+    UNION ALL SELECT 'market_impact_pnl_store_table_rmc' AS table_name, count(*) AS row_count, count(DISTINCT `date`) AS dates, min(`date`) AS first_date, max(`date`) AS last_date FROM dbsystemuat.market_impact_pnl_store_table_rmc
+  ]]></sql>
+
+  <sql id="new-eod-stores" db="target" timeout="900" export="full"><![CDATA[
+SELECT 'eod_report_store_table' AS table_name, business_unit, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM opera.eod_report_store_table WHERE tenant_id = :tenant GROUP BY business_unit
+UNION ALL SELECT 'oil_eod_report_store_table' AS table_name, business_unit, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM opera.oil_eod_report_store_table WHERE tenant_id = :tenant GROUP BY business_unit
+UNION ALL SELECT 'dripping_eod_report_store_table' AS table_name, business_unit, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM opera.dripping_eod_report_store_table WHERE tenant_id = :tenant GROUP BY business_unit
+UNION ALL SELECT 'dripping_monthend_eod_report_store_table' AS table_name, business_unit, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM opera.dripping_monthend_eod_report_store_table WHERE tenant_id = :tenant GROUP BY business_unit
+UNION ALL SELECT 'dripping_oil_eod_report_store_table' AS table_name, business_unit, count(*) AS row_count, count(DISTINCT settle_date) AS settle_dates, min(settle_date) AS first_date, max(settle_date) AS last_date FROM opera.dripping_oil_eod_report_store_table WHERE tenant_id = :tenant GROUP BY business_unit
+ORDER BY 1, 2
+  ]]></sql>
+
+  <sql id="new-market-impact" db="target" timeout="900" export="full"><![CDATA[
+SELECT business_unit, "date", count(*) AS row_count
+FROM opera.market_impact_pnl_store_table
+GROUP BY business_unit, "date"
+ORDER BY business_unit, "date"
+  ]]></sql>
+
+  <sql id="runs-cfs-rmc" db="target" timeout="300" export="full"><![CDATA[
+SELECT r.business_unit, r.view_type, r.resolved_settlement_date, r.status, r.requested_by, r.requested_at, r.started_at,
+       p.published_at,
+       round(extract(epoch FROM (p.published_at - r.started_at))::numeric) AS seconds_to_publish,
+       r.row_count, left(r.error_message, 300) AS error_message, r.uuid AS run_id
+FROM opera.recon_refresh_run r
+LEFT JOIN opera.recon_snapshot_pointer p ON p.tenant_id = r.tenant_id AND p.published_run_id = r.uuid
+WHERE r.tenant_id = :tenant AND r.business_unit IN ('CFS','RMC') AND r.requested_at >= :since
+ORDER BY r.business_unit, r.requested_at
+  ]]></sql>
+
+  <sql id="rmc-inputs" db="target" timeout="300" export="full"><![CDATA[
+SELECT 'valuation_date' AS item, value_date::text AS detail, settlement_date::text AS extra
+FROM opera.valuation_date_table WHERE business_unit = 'RMC'
+UNION ALL
+SELECT 'latest_active_lot rows', count(*)::text, NULL
+FROM opera.latest_active_lot WHERE tenant_id = :tenant AND business_unit = 'RMC'
+  ]]></sql>
+
+  <sql id="g1-orm-list" db="target" timeout="1800" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('CFS','ORM')
+  ORDER BY business_unit, settlement_date DESC
+)
+SELECT ptr.bu, upper(left(x.product_code, 9)) AS product_prefix, x.is_fixing_done, x.invenio_product_code,
+       (SELECT string_agg(DISTINCT m.curr_mult_type, ',') FROM opera.product_master_table m
+         WHERE m.tenant_id = :tenant AND m.invenio_product_code = x.invenio_product_code) AS curr_mult_type,
+       count(*) AS trades, min(x.fx_nc_factor) AS min_fx, max(x.fx_nc_factor) AS max_fx
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.run_id = ptr.rid AND x.tenant_id = :tenant AND x.business_unit = ptr.bu
+WHERE upper(x.product_code) LIKE 'CR USDINN%' OR (ptr.bu = 'ORM' AND upper(x.product_code) ~ '^(CM RS|CM CRD|EG THE)')
+GROUP BY ptr.bu, upper(left(x.product_code, 9)), x.is_fixing_done, x.invenio_product_code
+ORDER BY 1, 2, 3, 4
+  ]]></sql>
+
+  <expect ref="legacy-eod-stores" rows="&gt;=1"/>
+  <expect ref="legacy-market-impact" rows="&gt;=1"/>
+  <expect ref="new-eod-stores" rows="&gt;=0"/>
+  <expect ref="new-market-impact" rows="&gt;=0"/>
+  <expect ref="runs-cfs-rmc" rows="&gt;=0"/>
+  <expect ref="rmc-inputs" rows="&gt;=1"/>
+  <expect ref="g1-orm-list" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-gap-03.zip">
+    <include ref="legacy-eod-stores"/><include ref="legacy-market-impact"/><include ref="new-eod-stores"/><include ref="new-market-impact"/>
+    <include ref="runs-cfs-rmc"/><include ref="rmc-inputs"/><include ref="g1-orm-list"/>
+  </compress>
+</rules>
