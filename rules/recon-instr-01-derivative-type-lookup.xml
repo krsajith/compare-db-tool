@@ -4,7 +4,7 @@
        dups   : tenant, lowercase derivative type pairs with more than one active row (any result row = the join would multiply snapshot rows)
        mixed  : pairs whose active rows disagree on instrument_class or instrument_family
        blanks : active rows with no instrument_class or no instrument_family
-       sizes  : total and active row counts of the table, and how many distinct derivative types are in use by the CFS settle snapshot -->
+       sizes  : total rows, active rows and distinct active derivative types in the table -->
   <sql id="dups" db="target" timeout="120" export="full"><![CDATA[
 SELECT tenant_id, lower(derivative_type) AS derivative_type, count(*) AS active_rows,
        string_agg(DISTINCT coalesce(instrument_class, '(null)') || '/' || coalesce(instrument_family, '(null)'), ', ') AS classes
