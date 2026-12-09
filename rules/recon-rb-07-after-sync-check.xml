@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-rb-07-after-sync-check">
+  <!-- Question (9 Dec 2026): a developer says the missing data was synced. What is in the target now?
+       Read only, db target (postgres-dev or postgres-uat), no MySQL needed.
+       runs7:   latest 4 recon runs per business unit for the BUs in question, with the resolved settlement and value date, status, row count, error text and age.
+                RBC and GPC are expected to resolve to value date 2026-12-07 (inference). A run completed BEFORE the sync still holds NULL nc_factor, refresh it.
+       rates:   underlying_settle_value_table rows per value date from 2026-12-03 to 2026-12-08, split into currency (CR) and commodity (CM and others), with who wrote them.
+       fx7:     the six currency ids that were missing on 2026-12-07 and whether each exists now.
+       nullnc:  per BU of the latest published run: rows with NULL nc_factor and NULL mtm_nc, to see whether a refresh after the sync cleared them. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="runs7" db="target" timeout="600" export="full"><![CDATA[
+SELECT business_unit, view_type, resolved_settlement_date, resolved_value_date, status, row_count,
+       started_at, completed_at, round(extract(epoch FROM (now() - completed_at)) / 3600.0, 1) AS hours_since_complete,
+       left(error_message, 160) AS error_start
+FROM (SELECT r.*, row_number() OVER (PARTITION BY r.business_unit, r.view_type ORDER BY r.requested_at DESC) AS rn
+      FROM opera.recon_refresh_run r
+      WHERE r.tenant_id = :tenant AND r.business_unit IN ('RBA','RBC','GPC','RMC','OGP','CFS') AND r.view_type = 'SETTLE_PRICING') x
+WHERE rn <= 4
+ORDER BY business_unit, requested_at DESC
+  ]]></sql>
+
+  <sql id="rates" db="target" timeout="600" export="full"><![CDATA[
+SELECT u.value_date,
+       count(*) FILTER (WHERE u.underlying_id LIKE 'CR %') AS currency_rows,
+       count(*) FILTER (WHERE u.underlying_id NOT LIKE 'CR %') AS other_rows,
+       count(*) AS all_rows,
+       min(u.created_timestamp) AS first_written, max(u.created_timestamp) AS last_written,
+       string_agg(DISTINCT coalesce(u.created_by, 'NULL'), ', ') AS written_by
+FROM opera.underlying_settle_value_table u
+WHERE u.tenant_id = :tenant AND u.value_date BETWEEN DATE '2026-12-03' AND DATE '2026-12-08'
+GROUP BY u.value_date
+ORDER BY u.value_date
+  ]]></sql>
+
+  <sql id="fx7" db="target" timeout="600" export="full"><![CDATA[
+SELECT w.underlying_id, u.value_date, u.settle_value, u.created_by, u.created_timestamp
+FROM (VALUES ('CR USDCNY Spot BGN'), ('CR USDCNH Spot BGN'), ('CR USDCNN Spot BGN'), ('CR USDCAD Spot BGN'), ('CR USDMYR Spot BGN'), ('CR USDUSD Spot BGN')) AS w(underlying_id)
+LEFT JOIN opera.underlying_settle_value_table u
+       ON u.tenant_id = :tenant AND upper(u.underlying_id) = upper(w.underlying_id) AND u.value_date = DATE '2026-12-07'
+ORDER BY w.underlying_id
+  ]]></sql>
+
+  <sql id="nullnc" db="target" timeout="1800" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid, settlement_date
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','RBC','GPC','RMC','OGP')
+  ORDER BY business_unit, settlement_date DESC
+)
+SELECT ptr.bu, ptr.settlement_date, count(*) AS total_rows,
+       count(*) FILTER (WHERE x.nc_factor IS NULL) AS nc_null,
+       count(*) FILTER (WHERE x.mtm_nc IS NULL) AS mtm_nc_null,
+       count(*) FILTER (WHERE x.mtm_usd IS NULL) AS mtm_usd_null
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.run_id = ptr.rid AND x.tenant_id = :tenant AND x.business_unit = ptr.bu
+GROUP BY ptr.bu, ptr.settlement_date
+ORDER BY ptr.bu
+  ]]></sql>
+
+  <expect ref="runs7" rows="&gt;=0"/>
+  <expect ref="rates" rows="&gt;=0"/>
+  <expect ref="fx7" rows="&gt;=0"/>
+  <expect ref="nullnc" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-rb-07.zip"><include ref="runs7"/><include ref="rates"/><include ref="fx7"/><include ref="nullnc"/></compress>
+</rules>
