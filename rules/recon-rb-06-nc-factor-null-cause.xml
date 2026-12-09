@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-rb-06-nc-factor-null-cause">
+  <!-- Question (9 Dec 2026), follow up to recon-rb-05 (dev and UAT identical):
+       RBC (value date 4 Dec): nc_factor NULL on all 11,636 rows, so mtm_usd, cumulative and curr_mult1 are NULL. Same product SRB (CNY) has nc_factor on RBA (3 Dec).
+       GPC (4 Dec, MYR): nc_factor NULL on 79,330 of 81,122 rows.
+       Two candidate causes, this rule separates them:
+         A. the rate row for the value date is missing (Dec 3 present, Dec 4 absent), for example the USDCNY gap seen earlier.
+         B. the join in recon_currency_multiplier_source is case sensitive (the BRL, MYR, CAD bug) and the deployed function lacks the upper() fix.
+       Read only, db target (postgres-dev or postgres-uat).
+       fn:       does the deployed recon_currency_multiplier_source text contain upper(pm.curr_mult_factor) (fix) or not.
+       null_nc:  per BU (RBA, RBC, GPC), product, currency and curr_mult_factor of the published run: rows with NULL nc_factor against all rows.
+       rates:    for every curr_mult_factor in product_master_table and the dates 2026-12-03 and 2026-12-04: exact_rows = rate rows whose underlying_id equals it exactly,
+                 ci_rows = rows that equal it ignoring case. exact 0 and ci > 0 means cause B. both 0 means cause A. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="fn" db="target" timeout="300" export="full"><![CDATA[
+SELECT p.proname, p.oid::regprocedure::text AS signature,
+       position('upper(pm.curr_mult_factor)' IN pg_get_functiondef(p.oid)) > 0 AS has_upper_fix_on_curr_mult_factor,
+       position('upper(' IN pg_get_functiondef(p.oid)) > 0 AS mentions_upper,
+       length(pg_get_functiondef(p.oid)) AS definition_chars
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'opera' AND p.proname = 'recon_currency_multiplier_source'
+ORDER BY p.oid
+  ]]></sql>
+
+  <sql id="null_nc" db="target" timeout="1800" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid, settlement_date
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','RBC','GPC')
+  ORDER BY business_unit, settlement_date DESC
+)
+SELECT ptr.bu, ptr.settlement_date, x.product_code, x.currency, pm.curr_mult_factor, pm.curr_mult_type,
+       count(*) AS rows_total,
+       count(*) FILTER (WHERE x.nc_factor IS NULL) AS nc_null,
+       count(*) FILTER (WHERE x.fx_nc_factor IS NULL) AS fx_null,
+       count(*) FILTER (WHERE x.mtm_nc IS NULL) AS mtm_nc_null
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.run_id = ptr.rid AND x.tenant_id = :tenant AND x.business_unit = ptr.bu
+LEFT JOIN opera.product_master_table pm ON pm.tenant_id = :tenant AND upper(pm.invenio_product_code) = upper(x.product_code)
+GROUP BY ptr.bu, ptr.settlement_date, x.product_code, x.currency, pm.curr_mult_factor, pm.curr_mult_type
+HAVING count(*) FILTER (WHERE x.nc_factor IS NULL) > 0
+ORDER BY ptr.bu, nc_null DESC, x.product_code
+LIMIT 300
+  ]]></sql>
+
+  <sql id="rates" db="target" timeout="1800" export="full"><![CDATA[
+SELECT d.value_date, pm.curr_mult_factor, count(DISTINCT pm.invenio_product_code) AS products,
+       count(u.underlying_id) FILTER (WHERE u.underlying_id = pm.curr_mult_factor) AS exact_rows,
+       count(u.underlying_id) AS ci_rows,
+       min(u.settle_value) AS min_rate, max(u.settle_value) AS max_rate
+FROM (SELECT DISTINCT curr_mult_factor FROM opera.product_master_table WHERE tenant_id = :tenant AND curr_mult_factor IS NOT NULL) f
+CROSS JOIN (VALUES (DATE '2026-12-03'), (DATE '2026-12-04')) AS d(value_date)
+JOIN opera.product_master_table pm ON pm.tenant_id = :tenant AND pm.curr_mult_factor = f.curr_mult_factor
+LEFT JOIN opera.underlying_settle_value_table u
+       ON u.tenant_id = :tenant AND u.value_date = d.value_date AND upper(u.underlying_id) = upper(pm.curr_mult_factor)
+GROUP BY d.value_date, pm.curr_mult_factor
+ORDER BY (count(u.underlying_id) = 0) DESC, (count(u.underlying_id) FILTER (WHERE u.underlying_id = pm.curr_mult_factor) = 0) DESC,
+         pm.curr_mult_factor, d.value_date
+LIMIT 500
+  ]]></sql>
+
+  <expect ref="fn" rows="&gt;=0"/>
+  <expect ref="null_nc" rows="&gt;=0"/>
+  <expect ref="rates" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-rb-06.zip"><include ref="fn"/><include ref="null_nc"/><include ref="rates"/></compress>
+</rules>

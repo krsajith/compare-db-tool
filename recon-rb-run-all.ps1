@@ -2,7 +2,7 @@
  Runs every RBA/RBC recon parity rule and zips all result folders into ONE file you can send.
  Rules (all read only):
    legacy MySQL (once):  recon-rb-04-legacy-live-text-export, recon-rb-02-legacy-live-text-rba-rbc
-   new Postgres (once per -Envs entry):  recon-rb-03-all-bu-fixed-fx-and-zero-columns, recon-rb-01-fixed-fx-and-zero-columns, recon-rb-05-null-and-fixed-detail
+   new Postgres (once per -Envs entry):  recon-rb-03-all-bu-fixed-fx-and-zero-columns, recon-rb-01-fixed-fx-and-zero-columns, recon-rb-05-null-and-fixed-detail, recon-rb-06-nc-factor-null-cause
    with -IncludeGap also the earlier zip-gap rules (target each env): recon-gap-01-zip-rule-impact, recon-gap-03-history-stores-and-dev-runs
    (recon-gap-02 reads legacy MySQL and is run once.)
  Steps: validate all rules offline first, then run each rule, then zip. A failing rule does not stop the others.
@@ -29,7 +29,7 @@ $ErrorActionPreference = 'Continue'
 Set-Location -LiteralPath $PSScriptRoot
 
 $legacyRules = @('recon-rb-04-legacy-live-text-export','recon-rb-02-legacy-live-text-rba-rbc')
-$targetRules = @('recon-rb-03-all-bu-fixed-fx-and-zero-columns','recon-rb-01-fixed-fx-and-zero-columns','recon-rb-05-null-and-fixed-detail')
+$targetRules = @('recon-rb-03-all-bu-fixed-fx-and-zero-columns','recon-rb-01-fixed-fx-and-zero-columns','recon-rb-05-null-and-fixed-detail','recon-rb-06-nc-factor-null-cause')
 if ($IncludeGap) {
   $legacyRules += 'recon-gap-02-legacy-live-history-and-rules'
   $targetRules += @('recon-gap-01-zip-rule-impact','recon-gap-03-history-stores-and-dev-runs')
