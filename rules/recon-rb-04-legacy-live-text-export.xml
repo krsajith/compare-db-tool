@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-rb-04-legacy-live-text-export">
+  <!-- Question (9 Dec 2026): what is the LIVE legacy text of every settle cache procedure and subportfoliovalues view? The db-schema dump has no cfs procedure and may be stale.
+       Read only, legacy MySQL. Exports the complete definitions so they can be diffed against the dump and against the new builder.
+       procs: sp_helper_settle_p_and_g_cache_table_creation_<bu> and the all-BU one, full ROUTINE_DEFINITION.
+       views: helper_settle_pricing_subportfoliovalues_view_<bu>, full VIEW_DEFINITION. -->
+  <sql id="procs" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+SELECT ROUTINE_NAME, LAST_ALTERED, CHAR_LENGTH(ROUTINE_DEFINITION) AS chars, ROUTINE_DEFINITION
+FROM information_schema.ROUTINES
+WHERE ROUTINE_SCHEMA = 'dbsystemuat'
+  AND ROUTINE_NAME LIKE 'sp\_helper\_settle\_p\_and\_g\_cache\_table\_creation%'
+ORDER BY ROUTINE_NAME
+  ]]></sql>
+
+  <sql id="views" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+SELECT TABLE_NAME, CHAR_LENGTH(VIEW_DEFINITION) AS chars, VIEW_DEFINITION
+FROM information_schema.VIEWS
+WHERE TABLE_SCHEMA = 'dbsystemuat'
+  AND TABLE_NAME LIKE 'helper\_settle\_pricing\_subportfoliovalues\_view%'
+ORDER BY TABLE_NAME
+  ]]></sql>
+
+  <expect ref="procs" rows="&gt;=1" reason="legacy procedures not found in dbsystemuat"/>
+  <expect ref="views" rows="&gt;=1" reason="legacy views not found in dbsystemuat"/>
+  <compress id="bundle" file="recon-rb-04.zip"><include ref="procs"/><include ref="views"/></compress>
+</rules>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-rb-03-all-bu-fixed-fx-and-zero-columns">
+  <!-- Question (9 Dec 2026): which business units are affected by the RBA/RBC finding?
+       Legacy dump (db-schema) groups: fixing-only USD rule (any status) in views rba, rbc, rbh, og2, ogp, usg; cache procedures with literal 0 premium_paid and market_value
+       in alm, bkr, ebo, og2, ogp, rba, rbc, rbh, stg, tsy, usg. The dump can be stale, rule recon-rb-04 exports the live text.
+       Read only, db target (postgres-dev or postgres-uat). Latest published SETTLE_PRICING run of EVERY business unit, one row per BU.
+       fixed_rows          rows with is_fixing_done = 1 (dead and live shown separately).
+       fixed_nc_not_1      fixed rows with nc_factor not 1: dropping nc_factor would change them.
+       fixed_usd_differs   fixed rows whose stored mtm_usd differs from mtm_nc x fx_nc_factor.
+       nonzero_pp / nonzero_mv  rows with premium_paid / market_value not 0.
+       nonzero_realised    rows with realised_mtm_usd not 0 (legacy dump has literal 0 for most BUs, verify with rb-04). -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="per_bu" db="target" timeout="3600" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid, settlement_date
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING'
+  ORDER BY business_unit, settlement_date DESC
+)
+SELECT ptr.bu, ptr.settlement_date, count(*) AS total_rows,
+       (SELECT x2.builder_version FROM opera.recon_settle_snapshot x2 WHERE x2.run_id = ptr.rid AND x2.tenant_id = :tenant LIMIT 1) AS builder_version,
+       count(*) FILTER (WHERE x.is_fixing_done = 1) AS fixed_rows,
+       count(*) FILTER (WHERE x.is_fixing_done = 1 AND lower(x.deal_status) = 'dead') AS fixed_dead,
+       count(*) FILTER (WHERE x.is_fixing_done = 1 AND lower(x.deal_status) = 'live') AS fixed_live,
+       count(*) FILTER (WHERE x.is_fixing_done = 1 AND abs(COALESCE(x.nc_factor,1) - 1) > 1e-9) AS fixed_nc_not_1,
+       count(*) FILTER (WHERE x.is_fixing_done = 1 AND abs(COALESCE(x.mtm_usd,0) - COALESCE(x.mtm_nc * x.fx_nc_factor,0))
+                        > 1e-6 * GREATEST(abs(COALESCE(x.mtm_nc * x.fx_nc_factor,0)),1)) AS fixed_usd_differs,
+       count(*) FILTER (WHERE COALESCE(x.premium_paid,0) <> 0) AS nonzero_pp,
+       count(*) FILTER (WHERE COALESCE(x.market_value,0) <> 0) AS nonzero_mv,
+       count(*) FILTER (WHERE COALESCE(x.realised_mtm_usd,0) <> 0) AS nonzero_realised
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.run_id = ptr.rid AND x.tenant_id = :tenant AND x.business_unit = ptr.bu
+GROUP BY ptr.bu, ptr.settlement_date, ptr.rid
+ORDER BY ptr.bu
+  ]]></sql>
+
+  <expect ref="per_bu" rows="&gt;=1" reason="no published settle snapshot: run Refresh Recon first"/>
+  <compress id="bundle" file="recon-rb-03.zip"><include ref="per_bu"/></compress>
+</rules>
