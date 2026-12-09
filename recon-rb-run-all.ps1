@@ -29,7 +29,7 @@ $ErrorActionPreference = 'Continue'
 Set-Location -LiteralPath $PSScriptRoot
 
 $legacyRules = @('recon-rb-04-legacy-live-text-export','recon-rb-02-legacy-live-text-rba-rbc')
-$targetRules = @('recon-rb-03-all-bu-fixed-fx-and-zero-columns','recon-rb-01-fixed-fx-and-zero-columns','recon-rb-05-null-and-fixed-detail','recon-rb-06-nc-factor-null-cause','recon-rb-07-after-sync-check')
+$targetRules = @('recon-rb-03-all-bu-fixed-fx-and-zero-columns','recon-rb-01-fixed-fx-and-zero-columns','recon-rb-05-null-and-fixed-detail','recon-rb-06-nc-factor-null-cause','recon-rb-07-after-sync-check','recon-rb-08-price-inputs-by-value-date')
 if ($IncludeGap) {
   $legacyRules += 'recon-gap-02-legacy-live-history-and-rules'
   $targetRules += @('recon-gap-01-zip-rule-impact','recon-gap-03-history-stores-and-dev-runs')

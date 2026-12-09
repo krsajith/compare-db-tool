@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-rb-08-price-inputs-by-value-date">
+  <!-- Question (9 Dec 2026): after the 7 Dec rates are present, RMC on UAT still has mtm_nc NULL on 9,537 of 10,647 rows (RBC 2,619 of 11,636, GPC 29,603 of 81,122 in the stale 5 Dec runs).
+       mtm_nc NULL means the settle price is missing for the run value date. Are the price inputs for value date 2026-12-07 as complete as for 3 and 4 Dec?
+       Read only, db target (postgres-dev or postgres-uat), no MySQL.
+       by_date:  row count per value date (3, 4, 7, 8 Dec) for the market data tables the settle builder reads: settlement_price_table, futures_price_table,
+                 underlying_settle_value_table, settlement_vol_surf_table, settlement_correl_surf_table, with first and last write time.
+                 A big drop on 7 Dec means legacy had not loaded the full day when the extract was taken (or the sync is partial).
+       sec_bu:   security_settlement_value_table rows per BU (RBC, GPC, RMC, RBA, OGP) and value date.
+       written:  for 7 Dec in settlement_price_table: who wrote the rows and when (migration, sync, app). -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="by_date" db="target" timeout="1800" export="full"><![CDATA[
+SELECT t.tbl, t.value_date, count(*) AS row_count, min(t.created_timestamp) AS first_written, max(t.created_timestamp) AS last_written
+FROM (
+  SELECT 'settlement_price_table' AS tbl, value_date, created_timestamp FROM opera.settlement_price_table
+   WHERE tenant_id = :tenant AND value_date BETWEEN DATE '2026-12-03' AND DATE '2026-12-08'
+  UNION ALL
+  SELECT 'futures_price_table', value_date, created_timestamp FROM opera.futures_price_table
+   WHERE tenant_id = :tenant AND value_date BETWEEN DATE '2026-12-03' AND DATE '2026-12-08'
+  UNION ALL
+  SELECT 'underlying_settle_value_table', value_date, created_timestamp FROM opera.underlying_settle_value_table
+   WHERE tenant_id = :tenant AND value_date BETWEEN DATE '2026-12-03' AND DATE '2026-12-08'
+  UNION ALL
+  SELECT 'settlement_vol_surf_table', value_date, created_timestamp FROM opera.settlement_vol_surf_table
+   WHERE tenant_id = :tenant AND value_date BETWEEN DATE '2026-12-03' AND DATE '2026-12-08'
+  UNION ALL
+  SELECT 'settlement_correl_surf_table', value_date, created_timestamp FROM opera.settlement_correl_surf_table
+   WHERE tenant_id = :tenant AND value_date BETWEEN DATE '2026-12-03' AND DATE '2026-12-08'
+) t
+GROUP BY t.tbl, t.value_date
+ORDER BY t.tbl, t.value_date
+  ]]></sql>
+
+  <sql id="sec_bu" db="target" timeout="1800" export="full"><![CDATA[
+SELECT s.business_unit, s.value_date, count(*) AS row_count, min(s.created_timestamp) AS first_written, max(s.created_timestamp) AS last_written
+FROM opera.security_settlement_value_table s
+WHERE s.tenant_id = :tenant AND s.business_unit IN ('RBC','GPC','RMC','RBA','OGP')
+  AND s.value_date BETWEEN DATE '2026-12-03' AND DATE '2026-12-08'
+GROUP BY s.business_unit, s.value_date
+ORDER BY s.business_unit, s.value_date
+  ]]></sql>
+
+  <sql id="written" db="target" timeout="1800" export="full"><![CDATA[
+SELECT p.value_date, coalesce(p.created_by, 'NULL') AS written_by, date_trunc('hour', p.created_timestamp) AS hour_written, count(*) AS row_count
+FROM opera.settlement_price_table p
+WHERE p.tenant_id = :tenant AND p.value_date BETWEEN DATE '2026-12-04' AND DATE '2026-12-08'
+GROUP BY p.value_date, coalesce(p.created_by, 'NULL'), date_trunc('hour', p.created_timestamp)
+ORDER BY p.value_date, hour_written
+  ]]></sql>
+
+  <expect ref="by_date" rows="&gt;=0"/>
+  <expect ref="sec_bu" rows="&gt;=0"/>
+  <expect ref="written" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-rb-08.zip"><include ref="by_date"/><include ref="sec_bu"/><include ref="written"/></compress>
+</rules>
