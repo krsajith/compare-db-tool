@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-rb-12-legacy-ssv-by-value-date">
+  <!-- Finding (9 Dec 2026, rb-11 plus builder v6 read): the snapshot settle_price comes from security_settlement_value_table for the BU at the run value date (rb_sv, builder lines 579-585).
+       RBC, GPC and RMC run at value date 2026-12-07, but dev and UAT hold security settlement values for them only at 2026-12-04 (RBC 59, GPC 171, RMC 2139 rows, migrated).
+       The price table is NOT the cause: 22 of 98 GPC null securities have a price at 3, 4 and 7 Dec alike.
+       Question: does legacy hold 7 Dec rows for RBC, GPC and RMC (written after the 4 Dec extract), and how many?
+       Read only, legacy MySQL. One row per BU and value_date from 2026-12-03. -->
+  <sql id="ssv_legacy" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+SELECT 'RBC' AS bu, value_date, count(*) AS row_count FROM dbsystemuat.security_settlement_value_table_rbc WHERE value_date >= '2026-12-03' GROUP BY value_date
+UNION ALL
+SELECT 'GPC', value_date, count(*) FROM dbsystemuat.security_settlement_value_table_gpc WHERE value_date >= '2026-12-03' GROUP BY value_date
+UNION ALL
+SELECT 'RMC', value_date, count(*) FROM dbsystemuat.security_settlement_value_table_rmc WHERE value_date >= '2026-12-03' GROUP BY value_date
+UNION ALL
+SELECT 'RBA', value_date, count(*) FROM dbsystemuat.security_settlement_value_table_rba WHERE value_date >= '2026-12-03' GROUP BY value_date
+UNION ALL
+SELECT 'OGP', value_date, count(*) FROM dbsystemuat.security_settlement_value_table_ogp WHERE value_date >= '2026-12-03' GROUP BY value_date
+UNION ALL
+SELECT 'CFS', value_date, count(*) FROM dbsystemuat.security_settlement_value_table_cfs WHERE value_date >= '2026-12-03' GROUP BY value_date
+ORDER BY 1, 2
+  ]]></sql>
+  <expect ref="ssv_legacy" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-rb-12.zip"><include ref="ssv_legacy"/></compress>
+</rules>
