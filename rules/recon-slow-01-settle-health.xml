@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-slow-01-settle-health">
+  <!-- 9 Dec 2026: recon settle is slow. Read only, no full scan of any large table.
+       running : what is executing now, waiting on what, blocked by whom (run this WHILE the recon is running)
+       history : settle run durations and row counts since November, to see when it became slow
+       tables  : planner statistics, dead rows and size of the largest tables
+       settings: performance settings on the recon functions -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="running" db="target" timeout="60" export="full"><![CDATA[
+SELECT pid, usename, application_name, state, wait_event_type, wait_event,
+       round(extract(epoch FROM (clock_timestamp() - query_start))::numeric) AS query_seconds,
+       round(extract(epoch FROM (clock_timestamp() - xact_start))::numeric) AS xact_seconds,
+       pg_blocking_pids(pid)::text AS blocked_by,
+       left(regexp_replace(query, '\s+', ' ', 'g'), 300) AS query_text
+FROM pg_stat_activity
+WHERE datname = current_database() AND pid <> pg_backend_pid() AND state <> 'idle'
+ORDER BY xact_start NULLS LAST
+  ]]></sql>
+
+  <sql id="history" db="target" timeout="120" export="full"><![CDATA[
+SELECT business_unit, resolved_settlement_date, resolved_value_date, status, requested_by, started_at, completed_at,
+       round(extract(epoch FROM (completed_at - started_at))::numeric) AS seconds,
+       row_count, left(error_message, 200) AS error_message, uuid AS run_id
+FROM opera.recon_refresh_run
+WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND requested_at >= DATE '2026-11-01'
+ORDER BY business_unit, requested_at
+  ]]></sql>
+
+  <sql id="tables" db="target" timeout="120" export="full"><![CDATA[
+SELECT s.relname AS table_name, s.n_live_tup, s.n_dead_tup, s.n_mod_since_analyze,
+       greatest(s.last_analyze, s.last_autoanalyze) AS last_analyzed,
+       greatest(s.last_vacuum, s.last_autovacuum) AS last_vacuumed,
+       pg_size_pretty(pg_total_relation_size(s.relid)) AS total_size
+FROM pg_stat_user_tables s
+WHERE s.schemaname = 'opera'
+ORDER BY pg_total_relation_size(s.relid) DESC
+LIMIT 60
+  ]]></sql>
+
+  <sql id="settings" db="target" timeout="60" export="full"><![CDATA[
+SELECT proname, proconfig::text AS settings
+FROM pg_proc
+WHERE pronamespace = 'opera'::regnamespace
+  AND proname IN ('recon_materialize_settle', 'recon_postprocess_settle', 'fn_sync_market_impact_pnl_data')
+ORDER BY proname
+  ]]></sql>
+
+  <expect ref="history" rows="&gt;=1" reason="no settle run since November: wrong database or tenant"/>
+  <expect ref="tables" rows="&gt;=1"/>
+  <expect ref="settings" rows="3"/>
+  <expect ref="running" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-slow-01.zip"><include ref="running"/><include ref="history"/><include ref="tables"/><include ref="settings"/></compress>
+</rules>
