@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-mktimpact-02-is-report-used">
+  <!-- 9 Dec 2026: is the market impact P&L report used at all? Read only.
+       usage  : reads and writes on the store and report tables since the statistics were last reset
+       report : rows in the report output table
+       objects: whether the table, functions and trigger exist here -->
+  <sql id="usage" db="target" timeout="60" export="full"><![CDATA[
+SELECT relname AS table_name, n_live_tup, n_tup_ins, n_tup_del, seq_scan, idx_scan,
+       (SELECT stats_reset FROM pg_stat_database WHERE datname = current_database()) AS stats_reset
+FROM pg_stat_user_tables
+WHERE schemaname = 'opera' AND relname IN ('market_impact_pnl_store_table', 'market_impact_pnl_report_table')
+ORDER BY relname
+  ]]></sql>
+
+  <sql id="report" db="target" timeout="120" export="full"><![CDATA[
+SELECT count(*) AS row_count FROM opera.market_impact_pnl_report_table
+  ]]></sql>
+
+  <sql id="objects" db="target" timeout="60" export="full"><![CDATA[
+SELECT 'function' AS kind, proname AS name FROM pg_proc WHERE pronamespace = 'opera'::regnamespace AND proname IN ('fn_sync_market_impact_pnl_data', 'sp_market_impact_pnl_report_input_data')
+UNION ALL SELECT 'trigger', tgname FROM pg_trigger WHERE tgname = 'trg_sync_market_impact_pnl_insert'
+ORDER BY 1, 2
+  ]]></sql>
+
+  <expect ref="usage" rows="2" reason="both tables should exist"/>
+  <expect ref="report" rows="1"/>
+  <expect ref="objects" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-mktimpact-02.zip"><include ref="usage"/><include ref="report"/><include ref="objects"/></compress>
+</rules>
