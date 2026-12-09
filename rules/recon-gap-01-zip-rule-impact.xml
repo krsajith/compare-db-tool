@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-gap-01-zip-rule-impact">
+  <!-- Question (9 Dec 2026): how many rows would each rule in "recon related changes.zip" change? Read only, db target (dev or UAT).
+       Looks at the latest published SETTLE_PRICING run of every BU. Print runs first: run id, date and builder version.
+       population = rows the rule applies to. would_change = rows whose stored or view value would differ.
+       G1       CFS, ORM: CR USDINN, fixing not done, division: fx factor becomes 1 / CR USDINN Spot FBIL.
+       ORM-LIST ORM: CM RS, CM CRD, EG THE, fixing not done, division: fx factor becomes 1.
+       G7       expired future without a futures price row: settle price becomes empty.
+       G7-SWAP  expired index_swap that has a futures price row: goes back to the settlement value.
+       G8       no maturity date and fully_netted: becomes Dead.
+       G3       CFS, ROV view: dead fixed mtm_usd loses nc_factor.
+       G11      ORM view: dead fixed CM KO future cumulative_mtm_usd loses nc_factor.
+       Counts come from stored snapshot columns, so they are an estimate of the effect of a re-run, not a re-run. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="runs" db="target" timeout="600" export="full"><![CDATA[
+SELECT p.business_unit, p.settlement_date, p.published_run_id, r.row_count, r.status,
+       (SELECT x.builder_version FROM opera.recon_settle_snapshot x
+         WHERE x.run_id = p.published_run_id AND x.tenant_id = p.tenant_id LIMIT 1) AS builder_version
+FROM (SELECT DISTINCT ON (business_unit) tenant_id, business_unit, settlement_date, published_run_id
+      FROM opera.recon_snapshot_pointer
+      WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING'
+      ORDER BY business_unit, settlement_date DESC) p
+JOIN opera.recon_refresh_run r ON r.uuid = p.published_run_id AND r.tenant_id = p.tenant_id
+ORDER BY p.business_unit
+  ]]></sql>
+
+  <sql id="impact" db="target" timeout="3600" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING'
+  ORDER BY business_unit, settlement_date DESC
+), s AS (
+  SELECT ptr.bu, x.trade_id, x.security_id, x.value_date, x.maturity_date, x.deal_status, x.netting_status,
+         lower(COALESCE(x.derivative_type, '')) AS dt, upper(COALESCE(x.product_code, '')) AS pc,
+         upper(COALESCE(x.invenio_product_code, '')) AS ipc, COALESCE(x.is_fixing_done, 0) AS fixed,
+         x.settle_price::float8 AS price, x.fx_nc_factor::float8 AS fx, x.nc_factor::float8 AS nc,
+         x.view_fx_nc_factor::float8 AS vfx
+  FROM ptr
+  JOIN opera.recon_settle_snapshot x ON x.run_id = ptr.rid AND x.tenant_id = :tenant AND x.business_unit = ptr.bu
+  WHERE (ptr.bu IN ('CFS','ORM') AND upper(x.product_code) LIKE 'CR USDINN%')
+     OR (ptr.bu = 'ORM' AND upper(x.product_code) ~ '^(CM RS|CM CRD|EG THE)')
+     OR (lower(x.derivative_type) IN ('future','index_swap') AND x.value_date > x.maturity_date)
+     OR (x.maturity_date IS NULL AND lower(x.netting_status) = 'fully_netted')
+     OR (ptr.bu IN ('CFS','ROV','ORM') AND lower(x.deal_status) = 'dead' AND x.is_fixing_done = 1)
+), division AS (
+  SELECT DISTINCT upper(invenio_product_code) AS ipc
+  FROM opera.product_master_table
+  WHERE tenant_id = :tenant AND lower(curr_mult_type) = 'division'
+), fbil AS (
+  SELECT DISTINCT ON (u.value_date) u.value_date, u.settle_value::float8 AS settle_value
+  FROM opera.underlying_settle_value_table u
+  WHERE u.tenant_id = :tenant AND u.value_date IN (SELECT DISTINCT s.value_date FROM s)
+    AND upper(u.underlying_id) = 'CR USDINN SPOT FBIL'
+  ORDER BY u.value_date, u.underlying_id
+), fp AS (
+  SELECT DISTINCT s.bu, s.security_id, s.maturity_date
+  FROM s
+  JOIN opera.cloned_security_info_table c
+    ON c.tenant_id = :tenant AND c.business_unit = s.bu AND c.security_id = s.security_id
+  JOIN opera.futures_price_table f
+    ON f.tenant_id = :tenant AND f.underlying_id = c.underlying1_id AND f.value_date = c.maturity_date
+  WHERE s.dt IN ('future','index_swap') AND s.value_date > s.maturity_date
+), b AS (
+  SELECT s.*,
+         (s.fixed = 0 AND s.dt NOT LIKE 'cs!_%' ESCAPE '!'
+            AND s.dt !~ '^fx_(vanilla_(call|put)|(amer|euro)_(down|up)_(in|out)_(call|put))$'
+            AND s.ipc IN (SELECT d.ipc FROM division d)) AS open_div,
+         1 / NULLIF(fbil.settle_value, 0) AS fbil_fx,
+         (fp.security_id IS NOT NULL) AS has_fp
+  FROM s
+  LEFT JOIN fbil ON fbil.value_date = s.value_date
+  LEFT JOIN fp ON fp.bu = s.bu AND fp.security_id = s.security_id AND fp.maturity_date = s.maturity_date
+), hits AS (
+  SELECT 'G1' AS rule, bu, trade_id,
+         (fx IS NULL) <> (fbil_fx IS NULL) OR COALESCE(abs(fx - fbil_fx) > 1e-9 * abs(fbil_fx), false) AS changes
+  FROM b WHERE bu IN ('CFS','ORM') AND pc LIKE 'CR USDINN%' AND open_div
+  UNION ALL
+  SELECT 'ORM-LIST', bu, trade_id, fx IS NULL OR abs(fx - 1) > 1e-9
+  FROM b WHERE bu = 'ORM' AND pc ~ '^(CM RS|CM CRD|EG THE)' AND open_div
+  UNION ALL
+  SELECT 'G7', bu, trade_id, NOT has_fp AND price IS NOT NULL
+  FROM b WHERE dt = 'future' AND value_date > maturity_date
+  UNION ALL
+  SELECT 'G7-SWAP', bu, trade_id, true
+  FROM b WHERE dt = 'index_swap' AND value_date > maturity_date AND has_fp
+  UNION ALL
+  SELECT 'G8', bu, trade_id, lower(deal_status) <> 'dead'
+  FROM b WHERE maturity_date IS NULL AND lower(netting_status) = 'fully_netted'
+  UNION ALL
+  SELECT 'G3', bu, trade_id, nc IS NOT NULL AND abs(nc - 1) > 1e-9
+  FROM b WHERE bu IN ('CFS','ROV') AND lower(deal_status) = 'dead' AND fixed = 1
+  UNION ALL
+  SELECT 'G11', bu, trade_id, nc IS NOT NULL AND abs(nc - 1) > 1e-9
+  FROM b WHERE bu = 'ORM' AND lower(deal_status) = 'dead' AND fixed = 1 AND dt = 'future' AND ipc = 'CM KO'
+), n AS (
+  SELECT hits.*, row_number() OVER (PARTITION BY rule, bu, changes ORDER BY trade_id) AS rn FROM hits
+)
+SELECT rule, bu, count(*) AS population,
+       count(*) FILTER (WHERE changes) AS would_change,
+       string_agg(trade_id, ', ' ORDER BY trade_id) FILTER (WHERE changes AND rn <= 5) AS sample_trades
+FROM n
+GROUP BY rule, bu
+ORDER BY rule, bu
+  ]]></sql>
+
+  <expect ref="runs" rows="&gt;=1" reason="no published settle snapshot: nothing to measure, run Refresh Recon first"/>
+  <expect ref="impact" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-gap-01.zip"><include ref="runs"/><include ref="impact"/></compress>
+</rules>

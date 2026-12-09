@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-gap-02-legacy-live-history-and-rules">
+  <!-- Questions (9 Dec 2026), LIVE legacy MySQL only, read only, metadata only:
+       A. Is there any place where legacy keeps recon snapshots for older dates? Looks in every schema, by name, by shape,
+          by scheduled event, by trigger and by routine.
+       B. Do the live views behind the recon cache hold the zip rules G1, G7, G8 and the ORM unit list, per BU?
+       Reading the result:
+         shaped-tables: any table that looks like recon output (trade_id plus an mtm column), whatever its name.
+           can_hold_history = 1 when the primary key has a date column, or there is no primary key. Check dates in those.
+         name-tables: tables named like a copy, archive or dated backup of recon, EOD or month end.
+         events, triggers, copy-routines: anything that could copy a recon cache somewhere else.
+       Dates actually held in the known cache tables: run recon-legacy-history-02-dates-held. -->
+
+  <sql id="shaped-tables" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT c.table_schema, c.table_name, t.table_rows AS est_rows, t.create_time, t.update_time,
+           c.date_columns, pk.primary_key,
+           CASE WHEN pk.primary_key IS NULL OR LOWER(pk.primary_key) LIKE '%date%' THEN 1 ELSE 0 END AS can_hold_history
+    FROM (SELECT table_schema, table_name,
+                 GROUP_CONCAT(CASE WHEN data_type IN ('date','datetime','timestamp') THEN column_name END ORDER BY ordinal_position) AS date_columns
+          FROM information_schema.columns
+          WHERE table_schema NOT IN ('mysql','information_schema','performance_schema','sys')
+          GROUP BY table_schema, table_name
+          HAVING SUM(LOWER(column_name) = 'trade_id') > 0
+             AND SUM(LOWER(column_name) IN ('mtm-usd','mtm_usd','mtm-nc','mtm_nc','cumulative-mtm-usd','cumulative_mtm_usd','bv-usd','bv_usd')) > 0) c
+    JOIN information_schema.tables t
+      ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
+    LEFT JOIN (SELECT table_schema, table_name, GROUP_CONCAT(column_name ORDER BY seq_in_index) AS primary_key
+               FROM information_schema.statistics
+               WHERE index_name = 'PRIMARY'
+               GROUP BY table_schema, table_name) pk
+      ON pk.table_schema = c.table_schema AND pk.table_name = c.table_name
+    ORDER BY can_hold_history DESC, c.table_schema, c.table_name
+  ]]></sql>
+
+  <sql id="name-tables" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT table_schema, table_name, table_rows AS est_rows, create_time, update_time
+    FROM information_schema.tables
+    WHERE table_schema NOT IN ('mysql','information_schema','performance_schema','sys')
+      AND table_type = 'BASE TABLE'
+      AND LOWER(table_name) REGEXP '(recon|p_and_g|subportfoliovalues|eod|month_?end)'
+      AND LOWER(table_name) REGEXP '(snapshot|hist|archive|backup|bkp|bkup|previous|prev|_old|_copy|_20[0-9][0-9]|_[0-9]{6,8}|eod|month_?end)'
+    ORDER BY table_schema, table_name
+  ]]></sql>
+
+  <sql id="events" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT event_schema, event_name, status, event_type, interval_value, interval_field, last_executed, event_definition
+    FROM information_schema.events
+    ORDER BY event_schema, event_name
+  ]]></sql>
+
+  <sql id="triggers" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT trigger_schema, trigger_name, event_object_table, action_timing, event_manipulation, action_statement
+    FROM information_schema.triggers
+    WHERE LOWER(event_object_table) REGEXP '(p_and_g|recon_refresh|subportfoliovalues)'
+    ORDER BY trigger_schema, event_object_table
+  ]]></sql>
+
+  <sql id="copy-routines" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT routine_schema, routine_name, routine_type, last_altered,
+           LENGTH(routine_definition) AS length,
+           CASE WHEN LOWER(routine_definition) REGEXP '(insert|create table|replace into)' THEN 1 ELSE 0 END AS writes,
+           CASE WHEN routine_name REGEXP '(cache_table_creation|eod_monthend_report|all_recon_refresh|recon_refresh_cache|recon_refresh_view|mldbtodw_recon)'
+                THEN NULL ELSE routine_definition END AS definition_if_unknown
+    FROM information_schema.routines
+    WHERE routine_schema NOT IN ('mysql','information_schema','performance_schema','sys')
+      AND LOWER(routine_definition) REGEXP 'p_and_g_view(_ws)?_cache_table'
+    ORDER BY routine_schema, routine_name
+  ]]></sql>
+
+  <sql id="rule-flags" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT table_name AS view_name,
+           CASE WHEN view_definition LIKE '%CR USDINN%' THEN 1 ELSE 0 END AS g1_cr_usdinn,
+           CASE WHEN view_definition LIKE '%CM CRD%' THEN 1 ELSE 0 END AS list_cm_crd,
+           CASE WHEN view_definition LIKE '%CM RS%' THEN 1 ELSE 0 END AS list_cm_rs,
+           CASE WHEN view_definition LIKE '%EG THE%' THEN 1 ELSE 0 END AS list_eg_the,
+           CASE WHEN view_definition LIKE '%futures_price_table%' THEN 1 ELSE 0 END AS g7_futures_price,
+           CASE WHEN view_definition LIKE '%fully_netted%' THEN 1 ELSE 0 END AS g8_fully_netted,
+           CASE WHEN LOWER(view_definition) REGEXP 'maturity_date`?[)]? is null' THEN 1 ELSE 0 END AS g8_maturity_null,
+           LENGTH(view_definition) AS length
+    FROM information_schema.views
+    WHERE table_schema = 'dbsystemuat'
+      AND table_name REGEXP '^(fx_nc_factor_view|deal_ticket_table_deal_status_view|helper_calculated_settle_price_view|helper_calculate_future_price_view)(_[a-z0-9]{3})?$'
+    ORDER BY table_name
+  ]]></sql>
+
+  <sql id="rule-views" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT table_name AS view_name, view_definition
+    FROM information_schema.views
+    WHERE table_schema = 'dbsystemuat'
+      AND table_name REGEXP '^(fx_nc_factor_view|deal_ticket_table_deal_status_view|helper_calculated_settle_price_view|helper_calculate_future_price_view)(_[a-z0-9]{3})?$'
+    ORDER BY table_name
+  ]]></sql>
+
+  <expect ref="shaped-tables" rows="&gt;=1" reason="the known recon cache tables must be found, otherwise the search itself is wrong"/>
+  <expect ref="name-tables" rows="&gt;=0"/>
+  <expect ref="events" rows="&gt;=0"/>
+  <expect ref="triggers" rows="&gt;=0"/>
+  <expect ref="copy-routines" rows="&gt;=1" reason="the refresh routines must be found"/>
+  <expect ref="rule-flags" rows="&gt;=1"/>
+  <expect ref="rule-views" rows="&gt;=1" reason="view text is empty when the login cannot see definitions"/>
+  <compress id="bundle" file="recon-gap-02.zip">
+    <include ref="shaped-tables"/><include ref="name-tables"/><include ref="events"/><include ref="triggers"/>
+    <include ref="copy-routines"/><include ref="rule-flags"/><include ref="rule-views"/>
+  </compress>
+</rules>
