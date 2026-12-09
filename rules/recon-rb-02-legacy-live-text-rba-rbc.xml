@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-rb-02-legacy-live-text-rba-rbc">
+  <!-- Question (9 Dec 2026): does the LIVE legacy MySQL text of the RBA and RBC settle cache match the db-schema dump?
+       Read only, legacy MySQL. Checks the key strings, does not export the full text.
+       procs:  cache procedure rba, rbc (and rbh, rov, cfs for contrast): premium_paid and market_value literal 0.
+       views:  helper_settle_pricing_subportfoliovalues_view_rba / _rbc: is_fixing_done = 1 switches mtm-usd and cumulative-mtm-usd to fx_nc_factor only,
+               curr_mult1 = fx_nc_factor when fixed, any deal status. -->
+  <sql id="procs" db="mysql-oprdb02" timeout="300" export="full"><![CDATA[
+SELECT ROUTINE_NAME,
+       ROUTINE_DEFINITION REGEXP '0[[:space:]]+AS[[:space:]]+`premium_paid`' AS premium_paid_literal_0,
+       ROUTINE_DEFINITION REGEXP '0[[:space:]]+AS[[:space:]]+`market_value`' AS market_value_literal_0,
+       ROUTINE_DEFINITION REGEXP 'deal_status`[[:space:]]*=[[:space:]]*.dead.[^)]{0,80}is_fixing_done' AS mentions_dead_and_fixing,
+       CHAR_LENGTH(ROUTINE_DEFINITION) AS definition_chars, LAST_ALTERED
+FROM information_schema.ROUTINES
+WHERE ROUTINE_SCHEMA = 'dbsystemuat'
+  AND ROUTINE_NAME REGEXP '^sp_helper_settle_p_and_g_cache_table_creation_(rba|rbc|rbh|rov|cfs|orm)$'
+ORDER BY ROUTINE_NAME
+  ]]></sql>
+
+  <sql id="views" db="mysql-oprdb02" timeout="300" export="full"><![CDATA[
+SELECT TABLE_NAME,
+       VIEW_DEFINITION REGEXP 'case when \\(`[a-z_]*`\\.`is_fixing_done` = 1\\) then' AS mtm_case_on_fixing_any_status,
+       VIEW_DEFINITION REGEXP 'if\\(\\(`[a-z_]*`\\.`is_fixing_done` = 1\\),`[a-z_]*`\\.`fx_nc_factor`,`[a-z_]*`\\.`curr_mult1`\\)' AS curr_mult1_is_fx_when_fixed,
+       VIEW_DEFINITION REGEXP '`deal_status` = .dead.[^)]{0,60}`is_fixing_done` = 1' AS dead_and_fixing_condition,
+       CHAR_LENGTH(VIEW_DEFINITION) AS definition_chars
+FROM information_schema.VIEWS
+WHERE TABLE_SCHEMA = 'dbsystemuat'
+  AND TABLE_NAME REGEXP '^helper_settle_pricing_subportfoliovalues_view_(rba|rbc|rbh|rov|cfs|orm)$'
+ORDER BY TABLE_NAME
+  ]]></sql>
+
+  <expect ref="procs" rows="&gt;=1" reason="legacy procedures not found in dbsystemuat"/>
+  <expect ref="views" rows="&gt;=1" reason="legacy views not found in dbsystemuat"/>
+  <compress id="bundle" file="recon-rb-02.zip"><include ref="procs"/><include ref="views"/></compress>
+</rules>

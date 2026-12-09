@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-rb-01-fixed-fx-and-zero-columns">
+  <!-- Question (9 Dec 2026): RBA 8-Dec Recon View vs legacy cache showed 5,732 dead fixed JPY and CNY rows converted to USD twice.
+       Legacy text read in db-schema (sp_helper_settle_p_and_g_cache_table_creation_rba and _rbc are identical, views helper_settle_pricing_subportfoliovalues_view_rba and _rbc):
+         is_fixing_done = 1 (live or dead): curr_mult1 = fx_nc_factor, mtm-usd and cumulative-mtm-usd = native result x fx_nc_factor only (no nc_factor).
+         otherwise native result x nc_factor x fx_nc_factor.
+         premium_paid, market_value, realised_cash_balance, unrealised_cash_balance are literal 0 in the cache.
+       Read only, db target (postgres-dev or postgres-uat). Looks at the latest published SETTLE_PRICING run of RBA and RBC.
+       fixed_rows        rows with is_fixing_done = 1.
+       mtm_would_change  stored mtm_usd differs from mtm_nc x fx_nc_factor (legacy formula).
+       cum_would_change  stored cumulative_mtm_usd differs from cumulative_mtm_nc x fx_nc_factor.
+       mult_would_change stored curr_mult1 differs from fx_nc_factor.
+       nonzero_mv_pp     rows where market_value or premium_paid is not 0 (legacy is always 0).
+       Sums show the size: stored versus legacy formula. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="runs" db="target" timeout="600" export="full"><![CDATA[
+SELECT p.business_unit, p.settlement_date, p.published_run_id, r.row_count, r.status,
+       (SELECT x.builder_version FROM opera.recon_settle_snapshot x
+         WHERE x.run_id = p.published_run_id AND x.tenant_id = p.tenant_id LIMIT 1) AS builder_version
+FROM (SELECT DISTINCT ON (business_unit) tenant_id, business_unit, settlement_date, published_run_id
+      FROM opera.recon_snapshot_pointer
+      WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','RBC')
+      ORDER BY business_unit, settlement_date DESC) p
+JOIN opera.recon_refresh_run r ON r.uuid = p.published_run_id AND r.tenant_id = p.tenant_id
+ORDER BY p.business_unit
+  ]]></sql>
+
+  <sql id="impact" db="target" timeout="1800" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','RBC')
+  ORDER BY business_unit, settlement_date DESC
+), s AS (
+  SELECT ptr.bu, x.trade_id, lower(COALESCE(x.deal_status,'')) AS st, COALESCE(x.is_fixing_done,0) AS fixed,
+         x.mtm_usd::float8 AS mtm_usd, x.mtm_nc::float8 AS mtm_nc,
+         x.cumulative_mtm_usd::float8 AS cum_usd, x.cumulative_mtm_nc::float8 AS cum_nc,
+         x.fx_nc_factor::float8 AS fx, x.curr_mult1::float8 AS cm1,
+         COALESCE(x.premium_paid,0)::float8 AS pp, COALESCE(x.market_value,0)::float8 AS mv
+  FROM ptr
+  JOIN opera.recon_settle_snapshot x ON x.run_id = ptr.rid AND x.tenant_id = :tenant AND x.business_unit = ptr.bu
+), f AS (
+  SELECT s.*,
+         s.mtm_nc * s.fx AS mtm_legacy, s.cum_nc * s.fx AS cum_legacy,
+         (s.fixed = 1) AS is_fixed
+  FROM s
+), n AS (
+  SELECT f.*,
+         is_fixed AND (fx IS NULL OR abs(COALESCE(mtm_usd,0) - mtm_legacy) > 1e-6 * GREATEST(abs(mtm_legacy),1)) AS mtm_chg,
+         is_fixed AND (fx IS NULL OR abs(COALESCE(cum_usd,0) - cum_legacy) > 1e-6 * GREATEST(abs(cum_legacy),1)) AS cum_chg,
+         is_fixed AND (fx IS NULL OR cm1 IS NULL OR abs(cm1 - fx) > 1e-9 * GREATEST(abs(fx),1e-9)) AS mult_chg,
+         (pp <> 0 OR mv <> 0) AS mvpp
+  FROM f
+)
+SELECT bu, count(*) AS total_rows,
+       count(*) FILTER (WHERE is_fixed) AS fixed_rows,
+       count(*) FILTER (WHERE is_fixed AND st = 'dead') AS fixed_dead,
+       count(*) FILTER (WHERE is_fixed AND st = 'live') AS fixed_live,
+       count(*) FILTER (WHERE mtm_chg) AS mtm_would_change,
+       count(*) FILTER (WHERE cum_chg) AS cum_would_change,
+       count(*) FILTER (WHERE mult_chg) AS mult_would_change,
+       count(*) FILTER (WHERE mvpp) AS nonzero_mv_pp,
+       round(sum(mtm_usd) FILTER (WHERE mtm_chg)::numeric, 0) AS stored_mtm_usd_on_changed,
+       round(sum(mtm_legacy) FILTER (WHERE mtm_chg)::numeric, 0) AS legacy_formula_mtm_usd_on_changed,
+       round(sum(mtm_usd)::numeric, 0) AS stored_mtm_usd_total,
+       round((sum(mtm_usd) FILTER (WHERE NOT mtm_chg) + COALESCE(sum(mtm_legacy) FILTER (WHERE mtm_chg),0))::numeric, 0) AS legacy_formula_mtm_usd_total
+FROM n
+GROUP BY bu
+ORDER BY bu
+  ]]></sql>
+
+  <sql id="sample" db="target" timeout="1800" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','RBC')
+  ORDER BY business_unit, settlement_date DESC
+)
+SELECT ptr.bu, x.trade_id, x.deal_status, x.is_fixing_done, x.fixing_rate, x.curr_mult1, x.fx_nc_factor, x.nc_factor,
+       x.mtm_nc, x.mtm_usd, (x.mtm_nc * x.fx_nc_factor) AS mtm_usd_legacy_formula,
+       x.cumulative_mtm_usd, (x.cumulative_mtm_nc * x.fx_nc_factor) AS cum_usd_legacy_formula,
+       x.premium_paid, x.market_value
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.run_id = ptr.rid AND x.tenant_id = :tenant AND x.business_unit = ptr.bu
+WHERE x.is_fixing_done = 1
+  AND abs(COALESCE(x.mtm_usd,0) - COALESCE(x.mtm_nc * x.fx_nc_factor,0)) > 1e-6 * GREATEST(abs(COALESCE(x.mtm_nc * x.fx_nc_factor,0)),1)
+ORDER BY ptr.bu, x.trade_id
+LIMIT 50
+  ]]></sql>
+
+  <expect ref="runs" rows="&gt;=1" reason="no published RBA or RBC settle snapshot: run Refresh Recon first"/>
+  <expect ref="impact" rows="&gt;=0"/>
+  <expect ref="sample" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-rb-01.zip"><include ref="runs"/><include ref="impact"/><include ref="sample"/></compress>
+</rules>
