@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-slow-02-rbfx-join-counts">
+  <!-- 9 Dec 2026: stage rb_fx of recon_materialize_settle took 618 s for CFS. Read only.
+       Counts the rows after each join of rb_fx, to see whether versions x fixings multiply.
+       The trade list is taken from the published snapshot (the function uses temp table rb_deal, not visible here).
+       fanout : rows after each join, and rows per trade
+       lookups: duplicate keys in the two product lookup tables (each duplicate multiplies rows again) -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+    <param name="settle_date" type="date" value="2026-12-03"/>
+    <param name="run_id" type="string" value="760f663c-ac1a-4a51-95bc-cdc953cbd96f"/>
+  </parameters>
+
+  <sql id="fanout" db="target" timeout="900" export="full"><![CDATA[
+WITH trades AS MATERIALIZED (
+    SELECT DISTINCT source_trade_id AS trade_id
+    FROM opera.recon_settle_snapshot
+    WHERE tenant_id = :tenant AND business_unit = :bu AND settlement_date = :settle_date AND run_id = CAST(:run_id AS uuid)
+), versions AS MATERIALIZED (
+    SELECT d.trade_id, count(*) AS version_rows
+    FROM opera.cloned_deal_ticket_table d
+    JOIN trades t ON t.trade_id = d.trade_id
+    WHERE d.tenant_id = :tenant AND d.business_unit = :bu
+    GROUP BY d.trade_id
+), with_security AS MATERIALIZED (
+    SELECT d.trade_id, count(*) AS eligible_rows
+    FROM opera.cloned_deal_ticket_table d
+    JOIN trades t ON t.trade_id = d.trade_id
+    JOIN opera.cloned_security_info_table s
+      ON s.tenant_id = d.tenant_id AND s.business_unit = d.business_unit AND s.security_id = d.security_id
+    WHERE d.tenant_id = :tenant AND d.business_unit = :bu
+    GROUP BY d.trade_id
+), fixings AS MATERIALIZED (
+    SELECT f.trade_id, count(*) AS fixing_rows
+    FROM opera.fixing_table f
+    WHERE f.tenant_id = :tenant AND f.business_unit = :bu
+    GROUP BY f.trade_id
+), per_trade AS MATERIALIZED (
+    SELECT t.trade_id,
+           coalesce(v.version_rows, 0) AS version_rows,
+           coalesce(w.eligible_rows, 0) AS eligible_rows,
+           coalesce(f.fixing_rows, 0) AS fixing_rows,
+           coalesce(w.eligible_rows, 0) * greatest(coalesce(f.fixing_rows, 0), 1) AS joined_rows
+    FROM trades t
+    LEFT JOIN versions v ON v.trade_id = t.trade_id
+    LEFT JOIN with_security w ON w.trade_id = t.trade_id
+    LEFT JOIN fixings f ON f.trade_id = t.trade_id
+)
+SELECT '1 trades in the snapshot' AS step, count(*) AS row_count, NULL::numeric AS max_per_trade, NULL::numeric AS trades_with_more_than_one FROM per_trade
+UNION ALL SELECT '2 cloned_deal_ticket rows (all versions)', sum(version_rows), max(version_rows), count(*) FILTER (WHERE version_rows > 1) FROM per_trade
+UNION ALL SELECT '3 after cloned_security_info join', sum(eligible_rows), max(eligible_rows), count(*) FILTER (WHERE eligible_rows > 1) FROM per_trade
+UNION ALL SELECT '4 fixing_table rows for these trades', sum(fixing_rows), max(fixing_rows), count(*) FILTER (WHERE fixing_rows > 1) FROM per_trade
+UNION ALL SELECT '5 after fixing_table join', sum(joined_rows), max(joined_rows), count(*) FILTER (WHERE joined_rows > 1) FROM per_trade
+ORDER BY 1
+  ]]></sql>
+
+  <sql id="lookups" db="target" timeout="300" export="full"><![CDATA[
+SELECT 'underlying_list_table (underlying_id)' AS lookup_key, count(*) AS keys_with_duplicates, max(n) AS max_rows_per_key
+FROM (SELECT underlying_id, count(*) AS n FROM opera.underlying_list_table WHERE tenant_id = :tenant GROUP BY underlying_id HAVING count(*) > 1) a
+UNION ALL
+SELECT 'product_master_table (invenio_product_code)', count(*), max(n)
+FROM (SELECT invenio_product_code, count(*) AS n FROM opera.product_master_table WHERE tenant_id = :tenant GROUP BY invenio_product_code HAVING count(*) > 1) b
+  ]]></sql>
+
+  <expect ref="fanout" rows="5"/>
+  <expect ref="lookups" rows="2"/>
+  <compress id="bundle" file="recon-slow-02.zip"><include ref="fanout"/><include ref="lookups"/></compress>
+</rules>
