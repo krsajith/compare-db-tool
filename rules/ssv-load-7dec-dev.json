@@ -1,0 +1,77 @@
+{
+  "name": "ssv-load-7dec-dev",
+  "db": "postgres-dev",
+  "backupSchema": "parity_work",
+  "description": "Loads legacy security_settlement_value_table_<bu> rows dated 2026-12-07 for RBC, GPC into dev. Found by recon-rb-12 and rb-13: legacy re-priced these BUs at 7 Dec after the 4 Dec extract, values differ from the migrated 4 Dec rows. Insert only, scope created_by ssv-catchup-2026-12-09. After it run the refresh script recon-settle-bus-after-rates.sql and the check rule recon-rb-07.",
+  "params": {
+    "vd": {
+      "type": "date",
+      "value": "2026-12-07"
+    }
+  },
+  "steps": [
+    {
+      "id": "ssv7dec_rbc",
+      "note": "RBC: legacy holds 59 security settlement values at value date 2026-12-07 (priced after the 4 Dec extract). Insert only; the 4 Dec rows stay, the builder reads by value date.",
+      "table": "opera.security_settlement_value_table",
+      "where": "tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND business_unit = 'RBC' AND value_date = DATE '2026-12-07' AND created_by = 'ssv-catchup-2026-12-09'",
+      "key": [
+        "security_id",
+        "value_date"
+      ],
+      "source": {
+        "db": "mysql-oprdb02",
+        "sql": "SELECT security_id, value_date, settle_price, settle_delta_1, settle_delta_2, settle_gamma_11, settle_gamma_12, settle_gamma_21, settle_gamma_22, settle_vega_1, settle_vega_2, settle_theta, settle_chi, settle_curr_exp FROM dbsystemuat.security_settlement_value_table_rbc WHERE value_date = :vd"
+      },
+      "constants": {
+        "uuid": "$uuid",
+        "tenant_id": "227cd5f5-4498-4dba-bda9-05b8edc41113",
+        "business_unit": "RBC",
+        "created_by": "ssv-catchup-2026-12-09",
+        "created_timestamp": "$now",
+        "updated_by": "ssv-catchup-2026-12-09",
+        "updated_timestamp": "$now"
+      },
+      "expect": {
+        "targetBefore": "0",
+        "source": "59",
+        "inserted": "59",
+        "targetAfter": "59"
+      }
+    },
+    {
+      "id": "ssv7dec_gpc",
+      "note": "GPC: legacy holds 171 security settlement values at value date 2026-12-07 (priced after the 4 Dec extract). Insert only; the 4 Dec rows stay, the builder reads by value date.",
+      "table": "opera.security_settlement_value_table",
+      "where": "tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND business_unit = 'GPC' AND value_date = DATE '2026-12-07' AND created_by = 'ssv-catchup-2026-12-09'",
+      "key": [
+        "security_id",
+        "value_date"
+      ],
+      "source": {
+        "db": "mysql-oprdb02",
+        "sql": "SELECT security_id, value_date, settle_price, settle_delta_1, settle_delta_2, settle_gamma_11, settle_gamma_12, settle_gamma_21, settle_gamma_22, settle_vega_1, settle_vega_2, settle_theta, settle_chi, settle_curr_exp FROM dbsystemuat.security_settlement_value_table_gpc WHERE value_date = :vd"
+      },
+      "constants": {
+        "uuid": "$uuid",
+        "tenant_id": "227cd5f5-4498-4dba-bda9-05b8edc41113",
+        "business_unit": "GPC",
+        "created_by": "ssv-catchup-2026-12-09",
+        "created_timestamp": "$now",
+        "updated_by": "ssv-catchup-2026-12-09",
+        "updated_timestamp": "$now"
+      },
+      "expect": {
+        "targetBefore": "0",
+        "source": "171",
+        "inserted": "171",
+        "targetAfter": "171"
+      }
+    }
+  ],
+  "verify": [
+    {
+      "rule": "recon-rb-13-ssv-values-legacy-vs-new.xml"
+    }
+  ]
+}
