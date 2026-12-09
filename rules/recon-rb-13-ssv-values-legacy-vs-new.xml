@@ -2,9 +2,9 @@
 <rules name="recon-rb-13-ssv-values-legacy-vs-new">
   <!-- Finding (9 Dec 2026, rb-12): legacy keeps security settlement values for RBC (59 rows), GPC (171), RMC (2139) at value date 2026-12-07; dev and UAT hold the same row counts at 2026-12-04.
        Question: are the migrated rows the same values with a wrong date (sums equal), or a different, earlier pricing (sums differ)?
-       Run this ONE rule file: legacy = mysql-oprdb02 queries (db mysql-oprdb02), new = target queries (needs --target-env postgres-dev and again postgres-uat).
+       Run this ONE rule file: legacy = mysql-oprdb02 queries (db mysql-oprdb02), new = target queries (needs target-env postgres-dev and again postgres-uat).
        Compare per BU: row_count, distinct securities, sum of settle_price, sum of settle_delta_1, sum of settle_theta. Equal sums = same data, only the date differs.
-       Run with: .\compare.ps1 --rules rules\recon-rb-13-ssv-values-legacy-vs-new.xml --target-env postgres-dev  (then postgres-uat) -->
+       Run twice: once with target-env postgres-dev and once with postgres-uat (compare.ps1 with the rules file and the target-env option). -->
   <parameters>
     <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
   </parameters>
