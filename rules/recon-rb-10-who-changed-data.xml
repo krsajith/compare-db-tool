@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-rb-10-who-changed-data">
+  <!-- Question (9 Dec 2026): besides the migration timing gap, did anything running on dev or UAT change the data (valuation date changed in the app, pricing or EOD runs rewriting
+       inputs, someone editing rows)? Read only, db target (postgres-dev or postgres-uat), no MySQL.
+       valdate: valuation_date_table per BU: value_date, settlement_date, who last updated it and when. A change after the migration extract (2026-12-04 18:42 UTC) moves the run value dates.
+       writers: for the market and pricing input tables, row counts by created_by and updated_by that are not 'migration', written since 2026-12-04 18:42, by day.
+       ssv:     security_settlement_value_table by BU and value date with writer and hour (the pricing engine deletes by tenant and BU, not by date: a run for another date replaces the rows).
+       runs:    recon_refresh_run by BU, requested_by and day since 2026-12-04, with status counts (who refreshed what). -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="since" type="timestamp" value="2026-12-04 18:42:00"/>
+  </parameters>
+
+  <sql id="valdate" db="target" timeout="600" export="full"><![CDATA[
+SELECT v.business_unit, v.value_date, v.settlement_date, v.created_by, v.created_timestamp, v.updated_by, v.updated_timestamp
+FROM opera.valuation_date_table v
+WHERE v.tenant_id = :tenant AND v.business_unit IN ('RBA','RBC','GPC','RMC','OGP','CFS')
+ORDER BY v.business_unit, v.value_date DESC
+  ]]></sql>
+
+  <sql id="writers" db="target" timeout="1800" export="full"><![CDATA[
+SELECT t.tbl, date_trunc('day', coalesce(t.updated_timestamp, t.created_timestamp)) AS day_written,
+       coalesce(t.updated_by, t.created_by, 'NULL') AS written_by, count(*) AS row_count
+FROM (
+  SELECT 'settlement_price_table' AS tbl, created_by, created_timestamp, updated_by, updated_timestamp FROM opera.settlement_price_table
+   WHERE tenant_id = :tenant AND coalesce(updated_timestamp, created_timestamp) > :since
+  UNION ALL
+  SELECT 'underlying_settle_value_table', created_by, created_timestamp, updated_by, updated_timestamp FROM opera.underlying_settle_value_table
+   WHERE tenant_id = :tenant AND coalesce(updated_timestamp, created_timestamp) > :since
+  UNION ALL
+  SELECT 'settlement_vol_surf_table', created_by, created_timestamp, updated_by, updated_timestamp FROM opera.settlement_vol_surf_table
+   WHERE tenant_id = :tenant AND coalesce(updated_timestamp, created_timestamp) > :since
+  UNION ALL
+  SELECT 'security_settlement_value_table', created_by, created_timestamp, updated_by, updated_timestamp FROM opera.security_settlement_value_table
+   WHERE tenant_id = :tenant AND coalesce(updated_timestamp, created_timestamp) > :since
+) t
+GROUP BY t.tbl, date_trunc('day', coalesce(t.updated_timestamp, t.created_timestamp)), coalesce(t.updated_by, t.created_by, 'NULL')
+ORDER BY t.tbl, day_written, written_by
+  ]]></sql>
+
+  <sql id="ssv" db="target" timeout="1800" export="full"><![CDATA[
+SELECT s.business_unit, s.value_date, coalesce(s.created_by, 'NULL') AS created_by, date_trunc('hour', s.created_timestamp) AS hour_written, count(*) AS row_count
+FROM opera.security_settlement_value_table s
+WHERE s.tenant_id = :tenant AND s.business_unit IN ('RBA','RBC','GPC','RMC','OGP','CFS')
+GROUP BY s.business_unit, s.value_date, coalesce(s.created_by, 'NULL'), date_trunc('hour', s.created_timestamp)
+ORDER BY s.business_unit, s.value_date, hour_written
+  ]]></sql>
+
+  <sql id="runs" db="target" timeout="600" export="full"><![CDATA[
+SELECT r.business_unit, date_trunc('day', r.requested_at) AS day_requested, r.requested_by, r.status, count(*) AS runs, max(r.requested_at) AS last_request
+FROM opera.recon_refresh_run r
+WHERE r.tenant_id = :tenant AND r.requested_at > :since
+GROUP BY r.business_unit, date_trunc('day', r.requested_at), r.requested_by, r.status
+ORDER BY day_requested, r.business_unit
+  ]]></sql>
+
+  <expect ref="valdate" rows="&gt;=0"/>
+  <expect ref="writers" rows="&gt;=0"/>
+  <expect ref="ssv" rows="&gt;=0"/>
+  <expect ref="runs" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-rb-10.zip"><include ref="valdate"/><include ref="writers"/><include ref="ssv"/><include ref="runs"/></compress>
+</rules>
