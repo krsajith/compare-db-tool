@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-rb-05-null-and-fixed-detail">
+  <!-- Question (9 Dec 2026), follow up to recon-rb-01 and rb-03 results (dev and UAT identical, builder 7):
+       RBC: stored mtm_usd total is NULL (sum of all rows empty) and nc_factor looks NULL, so is mtm_usd NULL for every RBC row, and which factor is missing?
+       OGP: 2,161 fixed dead rows all with nc_factor not 1, same pattern as RBA.
+       GPC and GRN: fixed_usd_differs > 0 while nc_factor is 1, cause unknown.
+       Read only, db target (postgres-dev or postgres-uat). Latest published SETTLE_PRICING run of RBA, RBC, OGP, GPC, GRN.
+       by_ccy:   per BU and currency among fixed rows: counts of NULL nc_factor, NULL fx_nc_factor, NULL mtm_usd, NULL mtm_nc, and rows where mtm_usd differs from mtm_nc x fx_nc_factor.
+       all_null: per BU, rows with mtm_usd NULL against total rows (not only fixed).
+       sample:   up to 15 differing fixed rows per BU with the factors. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="by_ccy" db="target" timeout="1800" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','RBC','OGP','GPC','GRN')
+  ORDER BY business_unit, settlement_date DESC
+)
+SELECT ptr.bu, x.currency, lower(x.deal_status) AS deal_status, count(*) AS fixed_rows,
+       count(*) FILTER (WHERE x.nc_factor IS NULL) AS nc_null,
+       count(*) FILTER (WHERE x.fx_nc_factor IS NULL) AS fx_null,
+       count(*) FILTER (WHERE x.mtm_nc IS NULL) AS mtm_nc_null,
+       count(*) FILTER (WHERE x.mtm_usd IS NULL) AS mtm_usd_null,
+       count(*) FILTER (WHERE abs(x.nc_factor - 1) > 1e-9) AS nc_not_1,
+       count(*) FILTER (WHERE x.mtm_usd IS NOT NULL AND x.mtm_nc IS NOT NULL AND x.fx_nc_factor IS NOT NULL
+                        AND abs(x.mtm_usd - x.mtm_nc * x.fx_nc_factor) > 1e-6 * GREATEST(abs(x.mtm_nc * x.fx_nc_factor), 1)) AS usd_differs,
+       min(x.nc_factor) AS nc_min, max(x.nc_factor) AS nc_max,
+       min(x.fx_nc_factor) AS fx_min, max(x.fx_nc_factor) AS fx_max
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.run_id = ptr.rid AND x.tenant_id = :tenant AND x.business_unit = ptr.bu
+WHERE x.is_fixing_done = 1
+GROUP BY ptr.bu, x.currency, lower(x.deal_status)
+ORDER BY ptr.bu, x.currency, 3
+  ]]></sql>
+
+  <sql id="all_null" db="target" timeout="1800" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','RBC','OGP','GPC','GRN')
+  ORDER BY business_unit, settlement_date DESC
+)
+SELECT ptr.bu, count(*) AS total_rows,
+       count(*) FILTER (WHERE x.mtm_usd IS NULL) AS mtm_usd_null,
+       count(*) FILTER (WHERE x.cumulative_mtm_usd IS NULL) AS cum_usd_null,
+       count(*) FILTER (WHERE x.realised_mtm_usd IS NULL) AS realised_usd_null,
+       count(*) FILTER (WHERE x.nc_factor IS NULL) AS nc_null,
+       count(*) FILTER (WHERE x.fx_nc_factor IS NULL) AS fx_null,
+       count(*) FILTER (WHERE x.mtm_nc IS NULL) AS mtm_nc_null
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.run_id = ptr.rid AND x.tenant_id = :tenant AND x.business_unit = ptr.bu
+GROUP BY ptr.bu
+ORDER BY ptr.bu
+  ]]></sql>
+
+  <sql id="sample" db="target" timeout="1800" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBC','OGP','GPC','GRN')
+  ORDER BY business_unit, settlement_date DESC
+), r AS (
+  SELECT ptr.bu, x.trade_id, x.currency, x.product_code, x.derivative_type, x.deal_status, x.fixing_rate, x.curr_mult1,
+         x.fx_nc_factor, x.nc_factor, x.mtm_nc, x.mtm_usd, (x.mtm_nc * x.fx_nc_factor) AS mtm_usd_fx_only,
+         x.premium_paid, x.market_value,
+         row_number() OVER (PARTITION BY ptr.bu ORDER BY x.trade_id) AS rn
+  FROM ptr
+  JOIN opera.recon_settle_snapshot x ON x.run_id = ptr.rid AND x.tenant_id = :tenant AND x.business_unit = ptr.bu
+  WHERE x.is_fixing_done = 1
+    AND (x.mtm_usd IS NULL OR abs(x.mtm_usd - COALESCE(x.mtm_nc * x.fx_nc_factor, 0)) > 1e-6 * GREATEST(abs(COALESCE(x.mtm_nc * x.fx_nc_factor, 0)), 1))
+    AND COALESCE(x.mtm_nc, 0) <> 0
+)
+SELECT bu, trade_id, currency, product_code, derivative_type, deal_status, fixing_rate, curr_mult1, fx_nc_factor, nc_factor,
+       mtm_nc, mtm_usd, mtm_usd_fx_only, premium_paid, market_value
+FROM r
+WHERE rn <= 15
+ORDER BY bu, trade_id
+  ]]></sql>
+
+  <expect ref="by_ccy" rows="&gt;=0"/>
+  <expect ref="all_null" rows="&gt;=1" reason="no published snapshot for RBA, RBC, OGP, GPC or GRN"/>
+  <expect ref="sample" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-rb-05.zip"><include ref="by_ccy"/><include ref="all_null"/><include ref="sample"/></compress>
+</rules>

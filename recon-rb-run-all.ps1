@@ -2,7 +2,7 @@
  Runs every RBA/RBC recon parity rule and zips all result folders into ONE file you can send.
  Rules (all read only):
    legacy MySQL (once):  recon-rb-04-legacy-live-text-export, recon-rb-02-legacy-live-text-rba-rbc
-   new Postgres (once per -Envs entry):  recon-rb-03-all-bu-fixed-fx-and-zero-columns, recon-rb-01-fixed-fx-and-zero-columns
+   new Postgres (once per -Envs entry):  recon-rb-03-all-bu-fixed-fx-and-zero-columns, recon-rb-01-fixed-fx-and-zero-columns, recon-rb-05-null-and-fixed-detail
    with -IncludeGap also the earlier zip-gap rules (target each env): recon-gap-01-zip-rule-impact, recon-gap-03-history-stores-and-dev-runs
    (recon-gap-02 reads legacy MySQL and is run once.)
  Steps: validate all rules offline first, then run each rule, then zip. A failing rule does not stop the others.
@@ -11,6 +11,7 @@
    .\recon-rb-run-all.ps1                                   (legacy + postgres-dev + postgres-uat)
    .\recon-rb-run-all.ps1 -Envs postgres-dev                (dev only)
    .\recon-rb-run-all.ps1 -Envs postgres-dev,postgres-uat -IncludeGap
+   .\recon-rb-run-all.ps1 -Only rb-05                       (just the follow-up rule, both envs)
    .\recon-rb-run-all.ps1 -ListOnly                         (prints what it would run, runs nothing)
  Output: out\recon-rb-all-<yyyyMMdd-HHmmss>.zip  (each rule folder inside is named <env>__<rule folder>), plus RUN-SUMMARY.txt inside.
  Exit code: 0 all fine, 1 some rule reported differences, 2 some rule failed.
@@ -21,13 +22,14 @@ param(
   [string]$Tenant = '',
   [switch]$IncludeGap,
   [switch]$SkipLegacy,
+  [string[]]$Only = @(),   # run only rules whose name contains one of these words, e.g. -Only rb-05  or  -Only rb-04,rb-02
   [switch]$ListOnly
 )
 $ErrorActionPreference = 'Continue'
 Set-Location -LiteralPath $PSScriptRoot
 
 $legacyRules = @('recon-rb-04-legacy-live-text-export','recon-rb-02-legacy-live-text-rba-rbc')
-$targetRules = @('recon-rb-03-all-bu-fixed-fx-and-zero-columns','recon-rb-01-fixed-fx-and-zero-columns')
+$targetRules = @('recon-rb-03-all-bu-fixed-fx-and-zero-columns','recon-rb-01-fixed-fx-and-zero-columns','recon-rb-05-null-and-fixed-detail')
 if ($IncludeGap) {
   $legacyRules += 'recon-gap-02-legacy-live-history-and-rules'
   $targetRules += @('recon-gap-01-zip-rule-impact','recon-gap-03-history-stores-and-dev-runs')
@@ -44,6 +46,8 @@ foreach ($e in $Envs) {
   }
 }
 
+if ($Only.Count -gt 0) { $plan = @($plan | Where-Object { $n = $_.Rule; ($Only | Where-Object { $n -like "*$_*" }).Count -gt 0 }) }
+if ($plan.Count -eq 0) { Write-Host 'Nothing matches -Only' -ForegroundColor Red; exit 2 }
 $missing = $plan | Where-Object { -not (Test-Path -LiteralPath "rules\$($_.Rule).xml") } | Select-Object -ExpandProperty Rule -Unique
 if ($missing) { Write-Host "Rule file(s) not found in rules\: $($missing -join ', '). Run 'git pull' on branch stable." -ForegroundColor Red; exit 2 }
 
