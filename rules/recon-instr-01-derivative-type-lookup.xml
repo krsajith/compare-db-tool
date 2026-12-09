@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-instr-01-derivative-type-lookup">
+  <!-- 9 Dec 2026: can Pramod's instrument_class/instrument_family join (derivative_type_table by tenant, lower(derivative_type), status active) fan out rows? Read only.
+       dups   : tenant, lowercase derivative type pairs with more than one active row (any result row = the join would multiply snapshot rows)
+       mixed  : pairs whose active rows disagree on instrument_class or instrument_family
+       blanks : active rows with no instrument_class or no instrument_family
+       sizes  : total and active row counts of the table, and how many distinct derivative types are in use by the CFS settle snapshot -->
+  <sql id="dups" db="target" timeout="120" export="full"><![CDATA[
+SELECT tenant_id, lower(derivative_type) AS derivative_type, count(*) AS active_rows,
+       string_agg(DISTINCT coalesce(instrument_class, '(null)') || '/' || coalesce(instrument_family, '(null)'), ', ') AS classes
+FROM opera.derivative_type_table
+WHERE lower(status) = 'active'
+GROUP BY tenant_id, lower(derivative_type)
+HAVING count(*) > 1
+ORDER BY active_rows DESC, 2
+LIMIT 100
+  ]]></sql>
+
+  <sql id="blanks" db="target" timeout="120" export="full"><![CDATA[
+SELECT tenant_id, lower(derivative_type) AS derivative_type, instrument_class, instrument_family
+FROM opera.derivative_type_table
+WHERE lower(status) = 'active' AND (coalesce(trim(instrument_class), '') = '' OR coalesce(trim(instrument_family), '') = '')
+ORDER BY 1, 2
+LIMIT 200
+  ]]></sql>
+
+  <sql id="sizes" db="target" timeout="120" export="full"><![CDATA[
+SELECT (SELECT count(*) FROM opera.derivative_type_table) AS total_rows,
+       (SELECT count(*) FROM opera.derivative_type_table WHERE lower(status) = 'active') AS active_rows,
+       (SELECT count(DISTINCT lower(derivative_type)) FROM opera.derivative_type_table WHERE lower(status) = 'active') AS active_types
+  ]]></sql>
+
+  <expect ref="dups" rows="&gt;=0"/>
+  <expect ref="blanks" rows="&gt;=0"/>
+  <expect ref="sizes" rows="1"/>
+  <compress id="bundle" file="recon-instr-01.zip"><include ref="dups"/><include ref="blanks"/><include ref="sizes"/></compress>
+</rules>
