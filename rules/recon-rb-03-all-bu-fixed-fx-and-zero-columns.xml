@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <rules name="recon-rb-03-all-bu-fixed-fx-and-zero-columns">
-  <!-- Question (9 Dec 2026): which business units are affected by the RBA/RBC finding?
+  <!-- CORRECTION (9 Dec 2026, live legacy text): fixed_usd_differs is a legacy difference only for RBA, RBH, OG2, OGP, USG (fixing-only rule). For every other BU, including RBC, GPC and GRN, the live legacy rule is nc_factor x fx_nc_factor, so read that column as informational there.
+       Question (9 Dec 2026): which business units are affected by the RBA/RBC finding?
        Legacy dump (db-schema) groups: fixing-only USD rule (any status) in views rba, rbc, rbh, og2, ogp, usg; cache procedures with literal 0 premium_paid and market_value
        in alm, bkr, ebo, og2, ogp, rba, rbc, rbh, stg, tsy, usg. The dump can be stale, rule recon-rb-04 exports the live text.
        Read only, db target (postgres-dev or postgres-uat). Latest published SETTLE_PRICING run of EVERY business unit, one row per BU.

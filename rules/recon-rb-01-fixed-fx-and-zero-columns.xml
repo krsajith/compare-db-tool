@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <rules name="recon-rb-01-fixed-fx-and-zero-columns">
-  <!-- Question (9 Dec 2026): RBA 8-Dec Recon View vs legacy cache showed 5,732 dead fixed JPY and CNY rows converted to USD twice.
+  <!-- CORRECTION (9 Dec 2026, live legacy text read): the fixing-only rule below is live in the views of RBA, RBH, OG2, OGP and USG only. RBC live view uses nc_factor x fx_nc_factor always, so RBC numbers from the first version of this rule are not a legacy difference (RBC is covered by rb-05). Business units now: RBA, OGP, OG2, USG, RBH.
+       Question (9 Dec 2026): RBA 8-Dec Recon View vs legacy cache showed 5,732 dead fixed JPY and CNY rows converted to USD twice.
        Legacy text read in db-schema (sp_helper_settle_p_and_g_cache_table_creation_rba and _rbc are identical, views helper_settle_pricing_subportfoliovalues_view_rba and _rbc):
          is_fixing_done = 1 (live or dead): curr_mult1 = fx_nc_factor, mtm-usd and cumulative-mtm-usd = native result x fx_nc_factor only (no nc_factor).
          otherwise native result x nc_factor x fx_nc_factor.
@@ -22,7 +23,7 @@ SELECT p.business_unit, p.settlement_date, p.published_run_id, r.row_count, r.st
          WHERE x.run_id = p.published_run_id AND x.tenant_id = p.tenant_id LIMIT 1) AS builder_version
 FROM (SELECT DISTINCT ON (business_unit) tenant_id, business_unit, settlement_date, published_run_id
       FROM opera.recon_snapshot_pointer
-      WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','RBC')
+      WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','OGP','OG2','USG','RBH')
       ORDER BY business_unit, settlement_date DESC) p
 JOIN opera.recon_refresh_run r ON r.uuid = p.published_run_id AND r.tenant_id = p.tenant_id
 ORDER BY p.business_unit
@@ -32,7 +33,7 @@ ORDER BY p.business_unit
 WITH ptr AS (
   SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid
   FROM opera.recon_snapshot_pointer
-  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','RBC')
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','OGP','OG2','USG','RBH')
   ORDER BY business_unit, settlement_date DESC
 ), s AS (
   SELECT ptr.bu, x.trade_id, lower(COALESCE(x.deal_status,'')) AS st, COALESCE(x.is_fixing_done,0) AS fixed,
@@ -76,7 +77,7 @@ ORDER BY bu
 WITH ptr AS (
   SELECT DISTINCT ON (business_unit) business_unit AS bu, published_run_id AS rid
   FROM opera.recon_snapshot_pointer
-  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','RBC')
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('RBA','OGP','OG2','USG','RBH')
   ORDER BY business_unit, settlement_date DESC
 )
 SELECT ptr.bu, x.trade_id, x.deal_status, x.is_fixing_done, x.fixing_rate, x.curr_mult1, x.fx_nc_factor, x.nc_factor,
