@@ -63,7 +63,16 @@ SELECT 'product_master_table (invenio_product_code)', count(*), max(n)
 FROM (SELECT invenio_product_code, count(*) AS n FROM opera.product_master_table WHERE tenant_id = :tenant GROUP BY invenio_product_code HAVING count(*) > 1) b
   ]]></sql>
 
+  <sql id="status-mix" db="target" timeout="300" export="full"><![CDATA[
+SELECT deal_status, count(*) AS row_count
+FROM opera.recon_settle_snapshot
+WHERE tenant_id = :tenant AND business_unit = :bu AND settlement_date = :settle_date AND run_id = CAST(:run_id AS uuid)
+GROUP BY deal_status
+ORDER BY deal_status
+  ]]></sql>
+
   <expect ref="fanout" rows="5"/>
   <expect ref="lookups" rows="2"/>
-  <compress id="bundle" file="recon-slow-02.zip"><include ref="fanout"/><include ref="lookups"/></compress>
+  <expect ref="status-mix" rows="&gt;=1" reason="published run has no rows: check run_id"/>
+  <compress id="bundle" file="recon-slow-02.zip"><include ref="fanout"/><include ref="lookups"/><include ref="status-mix"/></compress>
 </rules>
