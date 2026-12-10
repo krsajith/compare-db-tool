@@ -6,13 +6,13 @@
        by_type   : totals by value date, deal status, derivative type (lowercase, as legacy stores dead/live)
        by_bucket : the same totals by bucket = last 3 characters of trade_id without the -BU suffix (1000 groups, a difference points to a few trades)
        detail    : every row of one derivative type and deal status (params dtype, dstatus, default cs_spread_put live: the only by_type difference on dev 10 Dec, MTM -0.6935)
-       bucket_trades : every row of the trade buckets in :buckets (comma list), to find rows whose MTM sits on a different trade than in legacy (dev 10 Dec: 630-637 against 640-647, equal and opposite) -->
+       bucket_trades : every row of the trade buckets in :blist (comma list), to find rows whose MTM sits on a different trade than in legacy (dev 10 Dec: 630-637 against 640-647, equal and opposite) -->
   <parameters>
     <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
     <param name="bu" type="string" value="CFS"/>
     <param name="dtype" type="string" value="cs_spread_put"/>
     <param name="dstatus" type="string" value="live"/>
-    <param name="buckets" type="string" value="630,631,632,633,634,635,636,637,640,641,642,643,644,645,646,647"/>
+    <param name="blist" type="string" value="630,631,632,633,634,635,636,637,640,641,642,643,644,645,646,647"/>
   </parameters>
   <sql id="by_type" db="target" timeout="900" export="full"><![CDATA[
 WITH ptr AS (
@@ -99,7 +99,7 @@ SELECT right(replace(x.trade_id, '-' || x.business_unit, ''), 3) AS bucket, x.tr
 FROM ptr
 JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu
  AND x.settlement_date = ptr.settlement_date AND x.run_id = ptr.rid
-WHERE right(replace(x.trade_id, '-' || x.business_unit, ''), 3) = ANY (string_to_array(:buckets, ','))
+WHERE right(replace(x.trade_id, '-' || x.business_unit, ''), 3) = ANY (string_to_array(:blist, ','))
 ORDER BY x.trade_id, x.security_id
   ]]></sql>
   <expect ref="by_type" rows="&gt;=1" reason="a published settle run exists"/>
