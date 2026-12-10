@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-pp-01-premium-paid-formula">
+  <!-- Question (10 Dec 2026): which premium does premium_paid of the settle Recon use, original or current?
+       Proposed change (diff recon_materialize_settle_premium_paid_original_premium.diff): builder premium_paid = original_lots x original_premium x mult_factor instead of x current_premium.
+       Live legacy text (DBeaver export 9 Dec, analysis/recon-rb-parity-2026-12-09/legacy_live_2026-12-09) for the cache helper_settle_p_and_g_view_cache_table_BU:
+         cfs, orm, rov, grn, osg: premium_paid = original_premium_paid = original_lots x original_premium x mult_factor
+         cto, gpc: premium_paid = -original_premium_paid
+         bkr, ebo, frt, og2, ogp, rba, rbc, rbh, stg, tsy, usg: 0 (already done by postprocess v4/v5)
+       New builder v9 line 896: original_lots x current_premium x mult_factor (cto/gpc negated in postprocess). Same value only when current_premium = original_premium.
+       This rule proves it on data. Read only. One file, two sides:
+         legacy_* queries run on mysql-oprdb02 (legacy keeps one date per BU in the cache).
+         new_* queries run on target (postgres-dev or postgres-uat), latest published SETTLE_PRICING run per BU.
+       Columns: rows; prem_differs = rows where current_premium differs from original_premium (only these rows can show the difference);
+         match_original / match_current = rows whose stored premium_paid equals the original-premium / current-premium formula (sign applied for cto, gpc);
+         sum_stored, sum_original_formula, sum_current_formula = size of the difference.
+       Expected if the diff is right: legacy match_original = rows, new match_current = rows and new match_original lower by the prem_differs rows.
+       Detail queries list up to 300 rows per side with current_premium different from original_premium, to compare trade by trade. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="legacy_summary" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+SELECT bu, value_date, count(*) AS row_count,
+       sum(CASE WHEN abs(COALESCE(current_premium,0) - COALESCE(original_premium,0)) > 1e-9 THEN 1 ELSE 0 END) AS prem_differs,
+       sum(CASE WHEN abs(COALESCE(premium_paid,0) - sgn * COALESCE(original_lots * original_premium * mult_factor,0)) <= 1e-6 * GREATEST(abs(COALESCE(premium_paid,0)),1) THEN 1 ELSE 0 END) AS match_original,
+       sum(CASE WHEN abs(COALESCE(premium_paid,0) - sgn * COALESCE(original_lots * current_premium * mult_factor,0)) <= 1e-6 * GREATEST(abs(COALESCE(premium_paid,0)),1) THEN 1 ELSE 0 END) AS match_current,
+       round(sum(COALESCE(premium_paid,0)), 4) AS sum_stored,
+       round(sum(sgn * COALESCE(original_lots * original_premium * mult_factor,0)), 4) AS sum_original_formula,
+       round(sum(sgn * COALESCE(original_lots * current_premium * mult_factor,0)), 4) AS sum_current_formula
+FROM (
+  SELECT 'CFS' AS bu, 1 AS sgn, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+  UNION ALL SELECT 'ORM', 1, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_orm
+  UNION ALL SELECT 'ROV', 1, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_rov
+  UNION ALL SELECT 'GRN', 1, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_grn
+  UNION ALL SELECT 'OSG', 1, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_osg
+  UNION ALL SELECT 'CTO', -1, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cto
+  UNION ALL SELECT 'GPC', -1, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_gpc
+) x
+GROUP BY bu, value_date
+ORDER BY bu, value_date
+  ]]></sql>
+
+  <sql id="legacy_detail" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+SELECT 'CFS' AS bu, value_date, trade_id, security_id, deal_status, original_lots, current_premium, original_premium, mult_factor, premium_paid,
+       original_lots * original_premium * mult_factor AS original_formula, original_lots * current_premium * mult_factor AS current_formula
+FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+WHERE abs(COALESCE(current_premium,0) - COALESCE(original_premium,0)) > 1e-9
+ORDER BY trade_id
+LIMIT 300
+  ]]></sql>
+
+  <sql id="new_summary" db="target" timeout="900" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT DISTINCT ON (business_unit) business_unit AS bu, settlement_date, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit IN ('CFS','ORM','ROV','GRN','OSG','CTO','GPC')
+  ORDER BY business_unit, settlement_date DESC
+), s AS (
+  SELECT ptr.bu, ptr.settlement_date, x.value_date, x.builder_version,
+         CASE WHEN ptr.bu IN ('CTO','GPC') THEN -1 ELSE 1 END AS sgn,
+         x.original_lots::float8 AS ol, x.current_premium::float8 AS cp, x.original_premium::float8 AS op,
+         x.mult_factor::float8 AS mf, COALESCE(x.premium_paid,0)::float8 AS pp
+  FROM ptr
+  JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.run_id = ptr.rid AND x.business_unit = ptr.bu
+)
+SELECT bu, settlement_date, value_date, min(builder_version) AS builder_version, count(*) AS row_count,
+       count(*) FILTER (WHERE abs(COALESCE(cp,0) - COALESCE(op,0)) > 1e-9) AS prem_differs,
+       count(*) FILTER (WHERE abs(pp - sgn * COALESCE(ol * op * mf,0)) <= 1e-6 * GREATEST(abs(pp),1)) AS match_original,
+       count(*) FILTER (WHERE abs(pp - sgn * COALESCE(ol * cp * mf,0)) <= 1e-6 * GREATEST(abs(pp),1)) AS match_current,
+       round(sum(pp)::numeric, 4) AS sum_stored,
+       round(sum(sgn * COALESCE(ol * op * mf,0))::numeric, 4) AS sum_original_formula,
+       round(sum(sgn * COALESCE(ol * cp * mf,0))::numeric, 4) AS sum_current_formula
+FROM s
+GROUP BY bu, settlement_date, value_date
+ORDER BY bu, value_date
+  ]]></sql>
+
+  <sql id="new_detail" db="target" timeout="900" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit = 'CFS'
+  ORDER BY settlement_date DESC
+  LIMIT 1
+)
+SELECT 'CFS' AS bu, x.value_date, x.trade_id, x.security_id, x.deal_status, x.original_lots, x.current_premium, x.original_premium, x.mult_factor, x.premium_paid,
+       x.original_lots * x.original_premium * x.mult_factor AS original_formula, x.original_lots * x.current_premium * x.mult_factor AS current_formula
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.run_id = ptr.rid AND x.business_unit = 'CFS'
+WHERE abs(COALESCE(x.current_premium,0) - COALESCE(x.original_premium,0)) > 1e-9
+ORDER BY x.trade_id
+LIMIT 300
+  ]]></sql>
+
+  <expect ref="legacy_summary" rows="&gt;=0"/>
+  <expect ref="legacy_detail" rows="&gt;=0"/>
+  <expect ref="new_summary" rows="&gt;=0"/>
+  <expect ref="new_detail" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-pp-01.zip"><include ref="legacy_summary"/><include ref="legacy_detail"/><include ref="new_summary"/><include ref="new_detail"/></compress>
+</rules>
