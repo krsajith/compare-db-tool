@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-cmp-02-cfs-trade-level">
+  <!-- 10 Dec 2026: every row of the published settle Recon of one BU (default CFS), trade level, for ONE complete compare with the legacy cache
+       (legacy side: Q5 in D:/oga/analysis/recon-cfs-parity-2026-12-10/legacy-cfs-recon-summary-dbeaver.sql, same columns, same rounding).
+       Compared offline by D:/oga/analysis/recon-cfs-parity-2026-12-10/compare_trades.py. Read only. About 1.2 million rows. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+  </parameters>
+  <sql id="trades" db="target" timeout="1800" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT settlement_date, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit = :bu
+  ORDER BY settlement_date DESC
+  LIMIT 1
+)
+SELECT x.trade_id, x.security_id, lower(x.deal_status) AS deal_status, lower(x.derivative_type) AS derivative_type,
+       x.contract_month, x.netting_status,
+       round(x.original_lots::numeric, 4) AS original_lots, round(x.active_lots::numeric, 4) AS active_lots,
+       round(x.original_premium::numeric, 8) AS original_premium, round(x.settle_price::numeric, 8) AS settle_price,
+       round(x.premium_paid::numeric, 4) AS premium_paid, round(x.mtm_usd::numeric, 4) AS mtm_usd, round(x.mtm_nc::numeric, 4) AS mtm_nc,
+       round(x.cumulative_mtm_usd::numeric, 4) AS cumulative_mtm_usd, round(x.cumulative_mtm_nc::numeric, 4) AS cumulative_mtm_nc,
+       round(x.market_value::numeric, 4) AS market_value
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu
+ AND x.settlement_date = ptr.settlement_date AND x.run_id = ptr.rid
+ORDER BY x.trade_id, x.security_id
+  ]]></sql>
+  <expect ref="trades" rows="&gt;=1" reason="a published settle run exists"/>
+  <compress id="bundle" file="recon-cmp-02.zip"><include ref="trades"/></compress>
+</rules>
