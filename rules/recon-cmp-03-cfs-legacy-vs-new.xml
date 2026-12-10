@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-cmp-03-cfs-legacy-vs-new">
+  <!-- 10 Dec 2026: ONE complete compare, trade level, of the legacy settle Recon cache (mysql-oprdb02, helper_settle_p_and_g_view_cache_table_cfs)
+       with the published settle Recon of the target (postgres-dev or postgres-uat), done inside the tool: both sides are streamed
+       to local temporary files, only the differences are written. Read only. About 1.2 million rows per side.
+       Key: trade_id, security_id. Compared: deal status, derivative type, netting status (lowercase), lots, original premium,
+       settle price, premium_paid, MTM USD and NC, cumulative MTM USD and NC, market value.
+       contract_month is NOT compared: known format difference on every row (new H27.H27, legacy H7.H7), counted by fmt_* queries.
+       Before running: the legacy host must not be blocked (MySQL error "Host ... is blocked because of many connection errors"
+       needs FLUSH HOSTS on oprdb02 by the DBA), then rules/connection-check.xml must pass. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+  </parameters>
+  <sql id="legacy" db="mysql-oprdb02" timeout="1800" export="none"><![CDATA[
+SELECT trade_id, security_id, LOWER(deal_status) AS deal_status, LOWER(derivative_type) AS derivative_type,
+       LOWER(netting_status) AS netting_status,
+       ROUND(original_lots, 4) AS original_lots, ROUND(active_lots, 4) AS active_lots,
+       ROUND(original_premium, 8) AS original_premium, ROUND(settle_price, 8) AS settle_price,
+       ROUND(premium_paid, 4) AS premium_paid, ROUND(`mtm-usd`, 4) AS mtm_usd, ROUND(`mtm-nc`, 4) AS mtm_nc,
+       ROUND(`cumulative-mtm-usd`, 4) AS cumulative_mtm_usd, ROUND(`cumulative-mtm-nc`, 4) AS cumulative_mtm_nc,
+       ROUND(market_value, 4) AS market_value
+FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+  ]]></sql>
+  <sql id="new" db="target" timeout="1800" export="none"><![CDATA[
+WITH ptr AS (
+  SELECT settlement_date, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit = :bu
+  ORDER BY settlement_date DESC
+  LIMIT 1
+)
+SELECT x.trade_id, x.security_id, lower(x.deal_status) AS deal_status, lower(x.derivative_type) AS derivative_type,
+       lower(x.netting_status) AS netting_status,
+       round(x.original_lots::numeric, 4) AS original_lots, round(x.active_lots::numeric, 4) AS active_lots,
+       round(x.original_premium::numeric, 8) AS original_premium, round(x.settle_price::numeric, 8) AS settle_price,
+       round(x.premium_paid::numeric, 4) AS premium_paid, round(x.mtm_usd::numeric, 4) AS mtm_usd, round(x.mtm_nc::numeric, 4) AS mtm_nc,
+       round(x.cumulative_mtm_usd::numeric, 4) AS cumulative_mtm_usd, round(x.cumulative_mtm_nc::numeric, 4) AS cumulative_mtm_nc,
+       round(x.market_value::numeric, 4) AS market_value
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu
+ AND x.settlement_date = ptr.settlement_date AND x.run_id = ptr.rid
+  ]]></sql>
+  <sql id="fmt_legacy" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+SELECT CHAR_LENGTH(contract_month) AS len, COUNT(*) AS row_count, MIN(contract_month) AS example
+FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+GROUP BY CHAR_LENGTH(contract_month)
+ORDER BY 1
+  ]]></sql>
+  <sql id="fmt_new" db="target" timeout="600" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT settlement_date, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit = :bu
+  ORDER BY settlement_date DESC
+  LIMIT 1
+)
+SELECT char_length(x.contract_month) AS len, count(*) AS row_count, min(x.contract_month) AS example
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu
+ AND x.settlement_date = ptr.settlement_date AND x.run_id = ptr.rid
+GROUP BY 1
+ORDER BY 1
+  ]]></sql>
+  <compare id="trades" source="legacy" target="new" export="full">
+    <key columns="trade_id,security_id"/>
+    <column name="trade_id" trim="true"/>
+    <column name="security_id" trim="true"/>
+    <column name="deal_status" trim="true" nullAsEmpty="true"/>
+    <column name="derivative_type" trim="true" nullAsEmpty="true"/>
+    <column name="netting_status" trim="true" nullAsEmpty="true"/>
+    <column name="original_lots" nullAsZero="true" absTol="0.0001"/>
+    <column name="active_lots" nullAsZero="true" absTol="0.0001"/>
+    <column name="original_premium" nullAsZero="true" absTol="0.000001"/>
+    <column name="settle_price" nullAsZero="true" absTol="0.000001"/>
+    <column name="premium_paid" nullAsZero="true" absTol="0.01"/>
+    <column name="mtm_usd" nullAsZero="true" absTol="0.01"/>
+    <column name="mtm_nc" nullAsZero="true" absTol="0.01"/>
+    <column name="cumulative_mtm_usd" nullAsZero="true" absTol="0.01"/>
+    <column name="cumulative_mtm_nc" nullAsZero="true" absTol="0.01"/>
+    <column name="market_value" nullAsZero="true" absTol="0.01"/>
+  </compare>
+  <expect ref="trades" different="0" only-source="0" only-target="0" reason="new Recon equals legacy at trade level (dev; on UAT expect 2 only-target test trades)"/>
+  <expect ref="fmt_legacy" rows="&gt;=1"/>
+  <expect ref="fmt_new" rows="&gt;=1"/>
+  <compress id="bundle" file="recon-cmp-03.zip"><include ref="trades"/><include ref="fmt_legacy"/><include ref="fmt_new"/></compress>
+</rules>
