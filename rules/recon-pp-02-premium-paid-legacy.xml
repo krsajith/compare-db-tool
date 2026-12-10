@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-pp-02-premium-paid-legacy">
+  <!-- Question (10 Dec 2026): which premium does premium_paid of the settle Recon use, original or current?
+       Proposed change (diff recon_materialize_settle_premium_paid_original_premium.diff): builder premium_paid = original_lots x original_premium x mult_factor instead of x current_premium.
+       Live legacy text (DBeaver export 9 Dec, analysis/recon-rb-parity-2026-12-09/legacy_live_2026-12-09) for the cache helper_settle_p_and_g_view_cache_table_BU:
+         cfs, orm, rov, grn, osg: premium_paid = original_premium_paid = original_lots x original_premium x mult_factor
+         cto, gpc: premium_paid = -original_premium_paid
+         bkr, ebo, frt, og2, ogp, rba, rbc, rbh, stg, tsy, usg: 0 (already done by postprocess v4/v5)
+       New builder v9 line 896: original_lots x current_premium x mult_factor (cto/gpc negated in postprocess). Same value only when current_premium = original_premium.
+       LEGACY side of recon-pp-01. Read only, mysql-oprdb02 only (legacy keeps one date per BU in the cache). Run once; the new side is recon-pp-01 (per environment).
+       Columns: rows; prem_differs = rows where current_premium differs from original_premium (only these rows can show the difference);
+         match_original / match_current = rows whose stored premium_paid equals the original-premium / current-premium formula (sign applied for cto, gpc);
+         sum_stored, sum_original_formula, sum_current_formula = size of the difference.
+       Expected if the diff is right: legacy match_original = rows, new match_current = rows and new match_original lower by the prem_differs rows.
+       Detail queries list up to 300 rows per side with current_premium different from original_premium, to compare trade by trade. -->
+  <sql id="legacy_summary" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+SELECT bu, value_date, count(*) AS row_count,
+       sum(CASE WHEN abs(COALESCE(current_premium,0) - COALESCE(original_premium,0)) > 1e-9 THEN 1 ELSE 0 END) AS prem_differs,
+       sum(CASE WHEN abs(COALESCE(premium_paid,0) - sgn * COALESCE(original_lots * original_premium * mult_factor,0)) <= 1e-6 * GREATEST(abs(COALESCE(premium_paid,0)),1) THEN 1 ELSE 0 END) AS match_original,
+       sum(CASE WHEN abs(COALESCE(premium_paid,0) - sgn * COALESCE(original_lots * current_premium * mult_factor,0)) <= 1e-6 * GREATEST(abs(COALESCE(premium_paid,0)),1) THEN 1 ELSE 0 END) AS match_current,
+       round(sum(COALESCE(premium_paid,0)), 4) AS sum_stored,
+       round(sum(sgn * COALESCE(original_lots * original_premium * mult_factor,0)), 4) AS sum_original_formula,
+       round(sum(sgn * COALESCE(original_lots * current_premium * mult_factor,0)), 4) AS sum_current_formula
+FROM (
+  SELECT 'CFS' AS bu, 1 AS sgn, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+  UNION ALL SELECT 'ORM', 1, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_orm
+  UNION ALL SELECT 'ROV', 1, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_rov
+  UNION ALL SELECT 'GRN', 1, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_grn
+  UNION ALL SELECT 'OSG', 1, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_osg
+  UNION ALL SELECT 'CTO', -1, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cto
+  UNION ALL SELECT 'GPC', -1, value_date, original_lots, current_premium, original_premium, mult_factor, premium_paid FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_gpc
+) x
+GROUP BY bu, value_date
+ORDER BY bu, value_date
+  ]]></sql>
+
+  <sql id="legacy_detail" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+SELECT 'CFS' AS bu, value_date, trade_id, security_id, deal_status, original_lots, current_premium, original_premium, mult_factor, premium_paid,
+       original_lots * original_premium * mult_factor AS original_formula, original_lots * current_premium * mult_factor AS current_formula
+FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_cfs
+WHERE abs(COALESCE(current_premium,0) - COALESCE(original_premium,0)) > 1e-9
+ORDER BY trade_id
+LIMIT 300
+  ]]></sql>
+
+  <expect ref="legacy_summary" rows="&gt;=0"/>
+  <expect ref="legacy_detail" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-pp-02.zip"><include ref="legacy_summary"/><include ref="legacy_detail"/></compress>
+</rules>
