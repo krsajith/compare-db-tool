@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="sens-02-bu-rule-table-state">
+  <!-- 10 Dec 2026, OUAT-228. Read only. sens-01 found 0 sensitivity_bu_rule rows for CFS on dev and UAT although both
+       seed changeSets are EXECUTED; the 25 Oct opera restore had 0 rows in this table.
+       by_bu     : whole table, rows per tenant / BU / rule_type (all BUs, any tenant)
+       totals    : total rows and timestamps (when the current rows, if any, were written)
+       stats     : pg_stat_user_tables counters for the table (inserts, deletes, truncate shows as n_live_tup 0 with past inserts)
+       readers   : functions that read the table (they fall back to defaults when it is empty) -->
+  <sql id="by_bu" db="target" timeout="60" export="full"><![CDATA[
+SELECT tenant_id, business_unit, rule_type, count(*) AS row_count
+FROM opera.sensitivity_bu_rule
+GROUP BY tenant_id, business_unit, rule_type
+ORDER BY business_unit, rule_type, tenant_id
+  ]]></sql>
+
+  <sql id="totals" db="target" timeout="60" export="full"><![CDATA[
+SELECT count(*) AS row_count, min(created_timestamp) AS first_created, max(created_timestamp) AS last_created,
+       max(updated_timestamp) AS last_updated, count(DISTINCT business_unit) AS business_units
+FROM opera.sensitivity_bu_rule
+  ]]></sql>
+
+  <sql id="stats" db="target" timeout="60" export="full"><![CDATA[
+SELECT relname, n_live_tup, n_dead_tup, n_tup_ins, n_tup_upd, n_tup_del, last_vacuum, last_autovacuum, last_analyze, last_autoanalyze
+FROM pg_stat_user_tables
+WHERE schemaname = 'opera' AND relname = 'sensitivity_bu_rule'
+  ]]></sql>
+
+  <sql id="readers" db="target" timeout="60" export="full"><![CDATA[
+SELECT p.proname, length(p.prosrc) AS source_length
+FROM pg_proc p
+WHERE p.pronamespace = 'opera'::regnamespace AND p.prosrc LIKE '%sensitivity_bu_rule%'
+ORDER BY p.proname
+  ]]></sql>
+
+  <expect ref="by_bu" rows="&gt;=0"/>
+  <expect ref="totals" rows="1"/>
+  <expect ref="stats" rows="1" reason="table exists"/>
+  <expect ref="readers" rows="&gt;=0"/>
+  <compress id="bundle" file="sens-02.zip"><include ref="by_bu"/><include ref="totals"/><include ref="stats"/><include ref="readers"/></compress>
+</rules>
