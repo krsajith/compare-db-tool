@@ -5,6 +5,7 @@
    new Postgres (per -Envs entry):   recon-mktimpact-03-store-structure, recon-instr-01-derivative-type-lookup,
                                      recon-pp-01-premium-paid-formula   (new side of the premium_paid check)
                                      recon-verify-01-after-deploy       (after deploy + refresh: run time, builder 10, premium, instrument columns, market impact store; -Bu picks the BU, default CFS)
+                                     recon-pp-03-extra-trades           (trades behind a premium_paid gap: published run vs oldest kept run, deals changed after the load; -Bu, default CFS)
    with -IncludeRb also:             recon-rb-01-fixed-fx-and-zero-columns, recon-rb-03-all-bu-fixed-fx-and-zero-columns
  Steps: validate all rules offline first, then run each rule, then zip. A failing rule does not stop the others.
  Never passes --allow-prod, --apply or --restore. The tenant is the one written in the rules (override with -Tenant).
@@ -32,7 +33,7 @@ $ErrorActionPreference = 'Continue'
 Set-Location -LiteralPath $PSScriptRoot
 
 $legacyRules = @('recon-mktimpact-01-legacy-writer','recon-pp-02-premium-paid-legacy')
-$targetRules = @('recon-mktimpact-03-store-structure','recon-instr-01-derivative-type-lookup','recon-pp-01-premium-paid-formula','recon-verify-01-after-deploy')
+$targetRules = @('recon-mktimpact-03-store-structure','recon-instr-01-derivative-type-lookup','recon-pp-01-premium-paid-formula','recon-verify-01-after-deploy','recon-pp-03-extra-trades')
 if ($IncludeRb) { $targetRules += @('recon-rb-01-fixed-fx-and-zero-columns','recon-rb-03-all-bu-fixed-fx-and-zero-columns') }
 
 # plan: label, rule, extra args
@@ -42,7 +43,7 @@ foreach ($e in $Envs) {
   foreach ($r in $targetRules) {
     $a = @('--target-env', $e)
     if ($Tenant) { $a += @('--param', "tenant=$Tenant") }
-    if ($Bu -and $r -eq 'recon-verify-01-after-deploy') { $a += @('--param', "bu=$Bu") }
+    if ($Bu -and $r -in @('recon-verify-01-after-deploy','recon-pp-03-extra-trades')) { $a += @('--param', "bu=$Bu") }
     $plan += [pscustomobject]@{ Label = $e; Rule = $r; Args = $a }
   }
 }

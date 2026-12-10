@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-pp-03-extra-trades">
+  <!-- 10 Dec 2026: which trades make the UAT CFS premium_paid total differ from legacy. Read only.
+       UAT CFS settle run 641d3ea3 (settle 3 Dec, value 4 Dec, builder 10): premium_paid -8,408,326.2168, 1,231,731 rows.
+       Legacy 4 Dec cache: -8,247,206.217 (dev matched it exactly). Gap -161,120.00. UAT runs of 5 and 6 Dec had 1,231,729 rows.
+       runs_kept    : every kept run of the BU for the settlement date of the published run, with the premium total by the original-premium formula
+                      (old runs wrote the current premium, so the formula is recomputed from their columns). Baseline = oldest kept run.
+       key_diff     : trade, security pairs whose row count or original-premium total differs between the baseline run and the published run (up to 500, largest first)
+       key_diff_sum : totals of key_diff. If diff_sum is about -161,120 and the baseline total is about -8,247,206, the gap is trades changed on UAT after the load
+       new_deals    : deal tickets of the BU created or updated on or after :since (default the 5 Dec 17:00 UAT load), with their rows in the published run -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+    <param name="since" type="string" value="2026-12-05 17:00:00"/>
+  </parameters>
+  <sql id="runs_kept" db="target" timeout="900" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT settlement_date, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit = :bu
+  ORDER BY settlement_date DESC
+  LIMIT 1
+)
+SELECT x.run_id, (x.run_id = ptr.rid) AS is_published, r.requested_by, r.requested_at, r.status,
+       min(x.builder_version) AS builder_version, count(*) AS row_count,
+       round(sum(COALESCE(x.original_lots * x.original_premium * x.mult_factor, 0))::numeric, 4) AS sum_original_formula,
+       round(sum(COALESCE(x.premium_paid, 0))::numeric, 4) AS sum_stored
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu AND x.settlement_date = ptr.settlement_date
+LEFT JOIN opera.recon_refresh_run r ON r.uuid = x.run_id
+GROUP BY x.run_id, ptr.rid, r.requested_by, r.requested_at, r.status
+ORDER BY r.requested_at
+  ]]></sql>
+  <sql id="key_diff" db="target" timeout="900" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT settlement_date, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit = :bu
+  ORDER BY settlement_date DESC
+  LIMIT 1
+), base AS (
+  SELECT r.uuid AS rid
+  FROM ptr
+  JOIN opera.recon_refresh_run r ON r.tenant_id = :tenant AND r.business_unit = :bu AND r.view_type = 'SETTLE_PRICING'
+   AND r.resolved_settlement_date = ptr.settlement_date AND r.uuid <> ptr.rid
+  WHERE EXISTS (SELECT 1 FROM opera.recon_settle_snapshot y
+                 WHERE y.tenant_id = :tenant AND y.business_unit = :bu AND y.settlement_date = ptr.settlement_date AND y.run_id = r.uuid)
+  ORDER BY r.requested_at
+  LIMIT 1
+), n AS (
+  SELECT x.trade_id, x.security_id, count(*) AS rows_new,
+         sum(COALESCE(x.original_lots * x.original_premium * x.mult_factor, 0)) AS prem_new,
+         max(x.deal_status) AS deal_status, max(x.derivative_type) AS derivative_type, max(x.transaction_date) AS transaction_date,
+         max(x.original_lots) AS original_lots, max(x.original_premium) AS original_premium, max(x.mult_factor) AS mult_factor
+  FROM ptr
+  JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu AND x.settlement_date = ptr.settlement_date AND x.run_id = ptr.rid
+  GROUP BY x.trade_id, x.security_id
+), o AS (
+  SELECT x.trade_id, x.security_id, count(*) AS rows_old,
+         sum(COALESCE(x.original_lots * x.original_premium * x.mult_factor, 0)) AS prem_old,
+         max(x.original_lots) AS original_lots_old, max(x.original_premium) AS original_premium_old
+  FROM ptr
+  JOIN base ON true
+  JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu AND x.settlement_date = ptr.settlement_date AND x.run_id = base.rid
+  GROUP BY x.trade_id, x.security_id
+)
+SELECT COALESCE(n.trade_id, o.trade_id) AS trade_id, COALESCE(n.security_id, o.security_id) AS security_id,
+       COALESCE(o.rows_old, 0) AS rows_old, COALESCE(n.rows_new, 0) AS rows_new,
+       round(COALESCE(o.prem_old, 0)::numeric, 4) AS prem_old, round(COALESCE(n.prem_new, 0)::numeric, 4) AS prem_new,
+       round((COALESCE(n.prem_new, 0) - COALESCE(o.prem_old, 0))::numeric, 4) AS prem_diff,
+       n.deal_status, n.derivative_type, n.transaction_date, o.original_lots_old, n.original_lots, o.original_premium_old, n.original_premium, n.mult_factor
+FROM n
+FULL JOIN o ON o.trade_id = n.trade_id AND o.security_id IS NOT DISTINCT FROM n.security_id
+WHERE COALESCE(o.rows_old, 0) <> COALESCE(n.rows_new, 0)
+   OR abs(COALESCE(n.prem_new, 0) - COALESCE(o.prem_old, 0)) > 0.005
+ORDER BY abs(COALESCE(n.prem_new, 0) - COALESCE(o.prem_old, 0)) DESC, 1
+LIMIT 500
+  ]]></sql>
+  <sql id="key_diff_sum" db="target" timeout="900" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT settlement_date, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit = :bu
+  ORDER BY settlement_date DESC
+  LIMIT 1
+), base AS (
+  SELECT r.uuid AS rid, r.requested_by, r.requested_at
+  FROM ptr
+  JOIN opera.recon_refresh_run r ON r.tenant_id = :tenant AND r.business_unit = :bu AND r.view_type = 'SETTLE_PRICING'
+   AND r.resolved_settlement_date = ptr.settlement_date AND r.uuid <> ptr.rid
+  WHERE EXISTS (SELECT 1 FROM opera.recon_settle_snapshot y
+                 WHERE y.tenant_id = :tenant AND y.business_unit = :bu AND y.settlement_date = ptr.settlement_date AND y.run_id = r.uuid)
+  ORDER BY r.requested_at
+  LIMIT 1
+), n AS (
+  SELECT x.trade_id, x.security_id, count(*) AS c, sum(COALESCE(x.original_lots * x.original_premium * x.mult_factor, 0)) AS p
+  FROM ptr
+  JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu AND x.settlement_date = ptr.settlement_date AND x.run_id = ptr.rid
+  GROUP BY x.trade_id, x.security_id
+), o AS (
+  SELECT x.trade_id, x.security_id, count(*) AS c, sum(COALESCE(x.original_lots * x.original_premium * x.mult_factor, 0)) AS p
+  FROM ptr
+  JOIN base ON true
+  JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu AND x.settlement_date = ptr.settlement_date AND x.run_id = base.rid
+  GROUP BY x.trade_id, x.security_id
+), d AS (
+  SELECT COALESCE(n.c, 0) AS cn, COALESCE(o.c, 0) AS co, COALESCE(n.p, 0) - COALESCE(o.p, 0) AS dp
+  FROM n
+  FULL JOIN o ON o.trade_id = n.trade_id AND o.security_id IS NOT DISTINCT FROM n.security_id
+)
+SELECT (SELECT rid FROM base) AS baseline_run, (SELECT requested_by FROM base) AS baseline_by, (SELECT requested_at FROM base) AS baseline_at,
+       count(*) FILTER (WHERE co = 0) AS keys_only_new, count(*) FILTER (WHERE cn = 0) AS keys_only_old,
+       count(*) FILTER (WHERE cn > 0 AND co > 0 AND (cn <> co OR abs(dp) > 0.005)) AS keys_changed,
+       sum(cn) - sum(co) AS row_diff, round(sum(dp)::numeric, 4) AS diff_sum
+FROM d
+  ]]></sql>
+  <sql id="new_deals" db="target" timeout="600" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT settlement_date, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit = :bu
+  ORDER BY settlement_date DESC
+  LIMIT 1
+), d AS (
+  SELECT c.trade_id, c.security_id, c.deal_status, c.original_lots, c.created_by, c.created_timestamp, c.updated_by, c.updated_timestamp
+  FROM opera.cloned_deal_ticket_table c
+  WHERE c.tenant_id = :tenant AND c.business_unit = :bu
+    AND (c.created_timestamp >= CAST(:since AS timestamp) OR c.updated_timestamp >= CAST(:since AS timestamp))
+  ORDER BY GREATEST(c.created_timestamp, COALESCE(c.updated_timestamp, c.created_timestamp)) DESC
+  LIMIT 200
+)
+SELECT d.*, count(x.*) AS rows_in_run,
+       round(sum(COALESCE(x.original_lots * x.original_premium * x.mult_factor, 0))::numeric, 4) AS premium_in_run,
+       max(x.original_premium) AS original_premium_in_run
+FROM d
+CROSS JOIN ptr
+LEFT JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu AND x.settlement_date = ptr.settlement_date
+ AND x.run_id = ptr.rid AND regexp_replace(x.trade_id, '-' || x.business_unit || '$', '') = regexp_replace(d.trade_id, '-' || :bu || '$', '')
+GROUP BY d.trade_id, d.security_id, d.deal_status, d.original_lots, d.created_by, d.created_timestamp, d.updated_by, d.updated_timestamp
+ORDER BY GREATEST(d.created_timestamp, COALESCE(d.updated_timestamp, d.created_timestamp)) DESC
+  ]]></sql>
+  <expect ref="runs_kept" rows="&gt;=1" reason="the published run is kept"/>
+  <expect ref="key_diff" rows="&gt;=0"/>
+  <expect ref="key_diff_sum" rows="1"/>
+  <expect ref="new_deals" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-pp-03.zip"><include ref="runs_kept"/><include ref="key_diff"/><include ref="key_diff_sum"/><include ref="new_deals"/></compress>
+</rules>
