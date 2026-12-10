@@ -4,6 +4,7 @@
    legacy MySQL (once):              recon-mktimpact-01-legacy-writer, recon-pp-02-premium-paid-legacy   (fail if host 172.29.50.65 is still blocked; the others still run)
    new Postgres (per -Envs entry):   recon-mktimpact-03-store-structure, recon-instr-01-derivative-type-lookup,
                                      recon-pp-01-premium-paid-formula   (new side of the premium_paid check)
+                                     recon-verify-01-after-deploy       (after deploy + refresh: run time, builder 10, premium, instrument columns, market impact store; -Bu picks the BU, default CFS)
    with -IncludeRb also:             recon-rb-01-fixed-fx-and-zero-columns, recon-rb-03-all-bu-fixed-fx-and-zero-columns
  Steps: validate all rules offline first, then run each rule, then zip. A failing rule does not stop the others.
  Never passes --allow-prod, --apply or --restore. The tenant is the one written in the rules (override with -Tenant).
@@ -21,6 +22,7 @@ param(
   [string[]]$Envs = @('postgres-dev','postgres-uat'),
   [string]$LegacyDb = 'mysql-oprdb02',
   [string]$Tenant = '',
+  [string]$Bu = '',
   [switch]$IncludeRb,
   [switch]$SkipLegacy,
   [string[]]$Only = @(),
@@ -30,7 +32,7 @@ $ErrorActionPreference = 'Continue'
 Set-Location -LiteralPath $PSScriptRoot
 
 $legacyRules = @('recon-mktimpact-01-legacy-writer','recon-pp-02-premium-paid-legacy')
-$targetRules = @('recon-mktimpact-03-store-structure','recon-instr-01-derivative-type-lookup','recon-pp-01-premium-paid-formula')
+$targetRules = @('recon-mktimpact-03-store-structure','recon-instr-01-derivative-type-lookup','recon-pp-01-premium-paid-formula','recon-verify-01-after-deploy')
 if ($IncludeRb) { $targetRules += @('recon-rb-01-fixed-fx-and-zero-columns','recon-rb-03-all-bu-fixed-fx-and-zero-columns') }
 
 # plan: label, rule, extra args
@@ -40,6 +42,7 @@ foreach ($e in $Envs) {
   foreach ($r in $targetRules) {
     $a = @('--target-env', $e)
     if ($Tenant) { $a += @('--param', "tenant=$Tenant") }
+    if ($Bu -and $r -eq 'recon-verify-01-after-deploy') { $a += @('--param', "bu=$Bu") }
     $plan += [pscustomobject]@{ Label = $e; Rule = $r; Args = $a }
   }
 }
