@@ -58,7 +58,7 @@ SELECT x.value_date, right(replace(x.trade_id, '-' || :bu, ''), 3) AS bucket,
 FROM ptr
 JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu
  AND x.settlement_date = ptr.settlement_date AND x.run_id = ptr.rid
-GROUP BY x.value_date, right(replace(x.trade_id, '-' || :bu, ''), 3)
+GROUP BY 1, 2
 ORDER BY 1, 2
   ]]></sql>
   <expect ref="by_type" rows="&gt;=1" reason="a published settle run exists"/>
