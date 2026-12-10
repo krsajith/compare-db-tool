@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <rules name="recon-verify-01-after-deploy">
   <!-- 10 Dec 2026: checks after deploying transaction-core PR 370, 371 and 372 and refreshing Recon for one BU (default CFS). Read only.
-       runs        : last 10 refresh runs of the BU, all views, seconds = run time (compare with the 9 Dec CFS baseline 889 to 1503 s)
+       runs        : last 10 refresh runs of the BU, all views, seconds = started_at to pointer published_at (clock_timestamp), because completed_at is written with CURRENT_TIMESTAMP = start of the publish transaction, so it is not the end time. Only the currently published run of a key has published_at (compare with the 9 Dec CFS baseline 889 to 1503 s)
        settle      : latest published SETTLE_PRICING run of the BU
                      builder_version must be 10 (settle v10 and v11 both write 10, 9 or lower = old builder still deployed)
                      match_original must equal row_count (premium_paid = original_lots x original_premium x mult_factor, sign minus for CTO and GPC),
@@ -15,12 +15,14 @@
     <param name="bu" type="string" value="CFS"/>
   </parameters>
   <sql id="runs" db="target" timeout="60" export="full"><![CDATA[
-SELECT view_type, status, requested_by, requested_at, started_at, completed_at,
-       round(extract(epoch FROM (coalesce(completed_at, now()::timestamp) - started_at)))::bigint AS seconds,
-       resolved_settlement_date, resolved_value_date, row_count, left(error_message, 300) AS error_message
-FROM opera.recon_refresh_run
-WHERE tenant_id = :tenant AND business_unit = :bu
-ORDER BY requested_at DESC
+SELECT r.view_type, r.status, r.requested_by, r.requested_at, r.started_at, r.completed_at, p.published_at,
+       round(extract(epoch FROM (coalesce(p.published_at, CASE WHEN r.status = 'RUNNING' THEN clock_timestamp()::timestamp END) - r.started_at)))::bigint AS seconds,
+       r.resolved_settlement_date, r.resolved_value_date, r.row_count, left(r.error_message, 300) AS error_message
+FROM opera.recon_refresh_run r
+LEFT JOIN opera.recon_snapshot_pointer p ON p.tenant_id = r.tenant_id AND p.business_unit = r.business_unit
+ AND p.view_type = r.view_type AND p.settlement_date = r.resolved_settlement_date AND p.published_run_id = r.uuid
+WHERE r.tenant_id = :tenant AND r.business_unit = :bu
+ORDER BY r.requested_at DESC
 LIMIT 10
   ]]></sql>
   <sql id="settle" db="target" timeout="600" export="full"><![CDATA[
