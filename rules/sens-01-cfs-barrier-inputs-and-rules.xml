@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="sens-01-cfs-barrier-inputs-and-rules">
+  <!-- 10 Dec 2026, OUAT-228 sensitivity old vs new (CFS, RMS-BO-CBT-OIR). Read only.
+       bu_rules  : sensitivity_bu_rule rows for the BU. The 4-Dec new workbook had no diff_m2m_usd column and no
+                   Summary Statistics sheet, which come from REPORT_SHEET rows here.
+       seed_run  : did the seed changeSet insert (EXECUTED) or was it skipped (MARK_RAN, table not empty)?
+       ofi_groups: business_group_table groups with entity_name ending in ofi (legacy IsofiBU; new code reads group_code).
+       options   : per-deal option inputs of the subportfolio (lots, strike, premium, multipliers) joined to the settlement
+                   pricing view (settlement_price, barrier, rebate, breached flag, rates, vol). Used to reprice the
+                   barrier fix offline and to explain the price move 0 settlement-price rule. -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+    <param name="subportfolio" type="string" value="RMS-BO-CBT-OIR"/>
+  </parameters>
+
+  <sql id="bu_rules" db="target" timeout="60" export="full"><![CDATA[
+SELECT business_unit, rule_type, rule_value, tenant_id, is_active
+FROM opera.sensitivity_bu_rule
+WHERE (tenant_id IS NULL OR tenant_id = :tenant) AND UPPER(business_unit) = :bu
+ORDER BY rule_type, rule_value
+  ]]></sql>
+
+  <sql id="seed_run" db="target" timeout="60" export="full"><![CDATA[
+SELECT id, author, filename, dateexecuted, orderexecuted, exectype
+FROM opera.databasechangelog
+WHERE id IN ('create-sensitivity_bu_rule_table', 'seed-sensitivity_bu_rule_table', 'xoga-315-seed-sensitivity_bu_rule-source-rules')
+ORDER BY orderexecuted
+  ]]></sql>
+
+  <sql id="ofi_groups" db="target" timeout="60" export="full"><![CDATA[
+SELECT tenant_id, group_code, group_name, business_unit, entity_name, status
+FROM opera.business_group_table
+WHERE (tenant_id IS NULL OR tenant_id = :tenant) AND LOWER(entity_name) LIKE '%ofi'
+ORDER BY group_code
+  ]]></sql>
+
+  <sql id="options" db="target" timeout="600" export="full"><![CDATA[
+SELECT c.security_id, c.trade_id, c.derivative_type, c.contract_month, c.strike, c.barrier_level AS deal_barrier_level,
+       c.active_lots, c.original_lots, c.current_premium, c.original_premium, c.lot_mult1, c.curr_mult1, c.value_date, c.maturity_date,
+       v.opt_type, v.p1_settleprice, v.p1_vol, v.settlement_price, v.strike AS view_strike, v.maturity, v.tick_size,
+       v.barrier1_level, v.barrier1_rebate, v.isbarrier1breached, v.rf_rate1, v.p1_div_yield
+FROM opera.helper_sensitivity_report_view_cache_table c
+LEFT JOIN opera.input_security_settlement_value_view v
+  ON (v.tenant_id IS NULL OR v.tenant_id = :tenant) AND UPPER(v.business_unit) = :bu AND v.security_id = c.security_id
+WHERE (c.tenant_id IS NULL OR c.tenant_id = :tenant) AND UPPER(c.business_unit) = :bu
+  AND c.subportfolio = :subportfolio AND LOWER(c.derivative_type) <> 'future'
+ORDER BY c.contract_month, c.derivative_type, c.security_id, c.trade_id
+  ]]></sql>
+
+  <expect ref="bu_rules" rows="&gt;=1" reason="CFS has at least its cs_future exclusion"/>
+  <expect ref="seed_run" rows="&gt;=0"/>
+  <expect ref="ofi_groups" rows="&gt;=0"/>
+  <expect ref="options" rows="&gt;=1" reason="the subportfolio has option deals"/>
+  <compress id="bundle" file="sens-01.zip"><include ref="bu_rules"/><include ref="seed_run"/><include ref="ofi_groups"/><include ref="options"/></compress>
+</rules>
