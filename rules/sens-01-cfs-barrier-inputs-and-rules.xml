@@ -39,10 +39,17 @@ ORDER BY group_code
 SELECT c.security_id, c.trade_id, c.derivative_type, c.contract_month, c.strike, c.barrier_level AS deal_barrier_level,
        c.active_lots, c.original_lots, c.current_premium, c.original_premium, c.lot_mult1, c.curr_mult1, c.value_date, c.maturity_date,
        v.opt_type, v.p1_settleprice, v.p1_vol, v.settlement_price, v.strike AS view_strike, v.maturity, v.tick_size,
-       v.barrier1_level, v.barrier1_rebate, v.isbarrier1breached, v.rf_rate1, v.p1_div_yield
+       v.barrier1_level, v.barrier1_rebate, v.isbarrier1breached, v.rf_rate1, v.p1_div_yield,
+       cv.calc_p1_vol, cv.calc_rows
 FROM opera.helper_sensitivity_report_view_cache_table c
 LEFT JOIN opera.input_security_settlement_value_view v
   ON (v.tenant_id IS NULL OR v.tenant_id = :tenant) AND UPPER(v.business_unit) = :bu AND v.security_id = c.security_id
+LEFT JOIN LATERAL (
+  SELECT max(s.p1_vol) AS calc_p1_vol, count(*) AS calc_rows
+  FROM opera.calculated_settle_vol_table s
+  WHERE (s.tenant_id IS NULL OR s.tenant_id = :tenant) AND UPPER(s.business_unit) = :bu
+    AND s.security_id = c.security_id AND s.p1_vol > 0
+) cv ON true
 WHERE (c.tenant_id IS NULL OR c.tenant_id = :tenant) AND UPPER(c.business_unit) = :bu
   AND c.subportfolio = :subportfolio AND LOWER(c.derivative_type) <> 'future'
 ORDER BY c.contract_month, c.derivative_type, c.security_id, c.trade_id
