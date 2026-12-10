@@ -5,12 +5,14 @@
        Same columns and grouping on both sides, so the CSVs compare line by line.
        by_type   : totals by value date, deal status, derivative type (lowercase, as legacy stores dead/live)
        by_bucket : the same totals by bucket = last 3 characters of trade_id without the -BU suffix (1000 groups, a difference points to a few trades)
-       detail    : every row of one derivative type and deal status (params dtype, dstatus, default cs_spread_put live: the only by_type difference on dev 10 Dec, MTM -0.6935) -->
+       detail    : every row of one derivative type and deal status (params dtype, dstatus, default cs_spread_put live: the only by_type difference on dev 10 Dec, MTM -0.6935)
+       bucket_trades : every row of the trade buckets in :buckets (comma list), to find rows whose MTM sits on a different trade than in legacy (dev 10 Dec: 630-637 against 640-647, equal and opposite) -->
   <parameters>
     <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
     <param name="bu" type="string" value="CFS"/>
     <param name="dtype" type="string" value="cs_spread_put"/>
     <param name="dstatus" type="string" value="live"/>
+    <param name="buckets" type="string" value="630,631,632,633,634,635,636,637,640,641,642,643,644,645,646,647"/>
   </parameters>
   <sql id="by_type" db="target" timeout="900" export="full"><![CDATA[
 WITH ptr AS (
@@ -83,8 +85,26 @@ WHERE lower(x.derivative_type) = lower(:dtype) AND lower(x.deal_status) = lower(
 ORDER BY x.trade_id, x.security_id
 LIMIT 500
   ]]></sql>
+  <sql id="bucket_trades" db="target" timeout="900" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT settlement_date, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit = :bu
+  ORDER BY settlement_date DESC
+  LIMIT 1
+)
+SELECT right(replace(x.trade_id, '-' || x.business_unit, ''), 3) AS bucket, x.trade_id, x.security_id, lower(x.deal_status) AS deal_status,
+       lower(x.derivative_type) AS derivative_type, x.contract_month, x.original_lots, x.active_lots, x.settle_price,
+       round(x.mtm_usd::numeric, 4) AS mtm_usd, round(x.market_value::numeric, 4) AS market_value
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu
+ AND x.settlement_date = ptr.settlement_date AND x.run_id = ptr.rid
+WHERE right(replace(x.trade_id, '-' || x.business_unit, ''), 3) = ANY (string_to_array(:buckets, ','))
+ORDER BY x.trade_id, x.security_id
+  ]]></sql>
   <expect ref="by_type" rows="&gt;=1" reason="a published settle run exists"/>
   <expect ref="by_bucket" rows="&gt;=1"/>
   <expect ref="detail" rows="&gt;=0"/>
-  <compress id="bundle" file="recon-cmp-01.zip"><include ref="by_type"/><include ref="by_bucket"/><include ref="detail"/></compress>
+  <expect ref="bucket_trades" rows="&gt;=0"/>
+  <compress id="bundle" file="recon-cmp-01.zip"><include ref="by_type"/><include ref="by_bucket"/><include ref="detail"/><include ref="bucket_trades"/></compress>
 </rules>
