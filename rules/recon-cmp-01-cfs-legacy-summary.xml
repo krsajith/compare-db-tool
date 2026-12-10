@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="recon-cmp-01-cfs-legacy-summary">
+  <!-- 10 Dec 2026: full compare of the published settle Recon of one BU (default CFS) with the legacy cache helper_settle_p_and_g_view_cache_table_BU. Read only.
+       Legacy side: D:/oga/analysis/recon-cfs-parity-2026-12-10/legacy-cfs-recon-summary-dbeaver.sql, run in DBeaver (MySQL is blocked for this tool).
+       Same columns and grouping on both sides, so the CSVs compare line by line.
+       by_type   : totals by value date, deal status, derivative type (lowercase, as legacy stores dead/live)
+       by_bucket : the same totals by bucket = last 3 characters of trade_id without the -BU suffix (1000 groups, a difference points to a few trades) -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+  </parameters>
+  <sql id="by_type" db="target" timeout="900" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT settlement_date, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit = :bu
+  ORDER BY settlement_date DESC
+  LIMIT 1
+)
+SELECT x.value_date, lower(x.deal_status) AS deal_status, lower(x.derivative_type) AS derivative_type,
+       count(*) AS row_count, count(DISTINCT x.trade_id) AS trades,
+       round(sum(x.original_lots)::numeric, 4) AS original_lots,
+       round(sum(x.active_lots)::numeric, 4) AS active_lots,
+       round(sum(x.premium_paid)::numeric, 4) AS premium_paid,
+       round(sum(x.mtm_usd)::numeric, 4) AS mtm_usd,
+       round(sum(x.mtm_nc)::numeric, 4) AS mtm_nc,
+       round(sum(x.cumulative_mtm_usd)::numeric, 4) AS cumulative_mtm_usd,
+       round(sum(x.cumulative_mtm_nc)::numeric, 4) AS cumulative_mtm_nc,
+       round(sum(x.market_value)::numeric, 4) AS market_value,
+       round(sum(x.realised_cash_balance)::numeric, 4) AS realised_cash_balance,
+       round(sum(x.unrealised_cash_balance)::numeric, 4) AS unrealised_cash_balance
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu
+ AND x.settlement_date = ptr.settlement_date AND x.run_id = ptr.rid
+GROUP BY x.value_date, lower(x.deal_status), lower(x.derivative_type)
+ORDER BY 1, 2, 3
+  ]]></sql>
+  <sql id="by_bucket" db="target" timeout="900" export="full"><![CDATA[
+WITH ptr AS (
+  SELECT settlement_date, published_run_id AS rid
+  FROM opera.recon_snapshot_pointer
+  WHERE tenant_id = :tenant AND view_type = 'SETTLE_PRICING' AND business_unit = :bu
+  ORDER BY settlement_date DESC
+  LIMIT 1
+)
+SELECT x.value_date, right(replace(x.trade_id, '-' || :bu, ''), 3) AS bucket,
+       count(*) AS row_count, count(DISTINCT x.trade_id) AS trades,
+       round(sum(x.original_lots)::numeric, 4) AS original_lots,
+       round(sum(x.active_lots)::numeric, 4) AS active_lots,
+       round(sum(x.premium_paid)::numeric, 4) AS premium_paid,
+       round(sum(x.mtm_usd)::numeric, 4) AS mtm_usd,
+       round(sum(x.mtm_nc)::numeric, 4) AS mtm_nc,
+       round(sum(x.cumulative_mtm_usd)::numeric, 4) AS cumulative_mtm_usd,
+       round(sum(x.cumulative_mtm_nc)::numeric, 4) AS cumulative_mtm_nc,
+       round(sum(x.market_value)::numeric, 4) AS market_value,
+       round(sum(x.realised_cash_balance)::numeric, 4) AS realised_cash_balance,
+       round(sum(x.unrealised_cash_balance)::numeric, 4) AS unrealised_cash_balance
+FROM ptr
+JOIN opera.recon_settle_snapshot x ON x.tenant_id = :tenant AND x.business_unit = :bu
+ AND x.settlement_date = ptr.settlement_date AND x.run_id = ptr.rid
+GROUP BY x.value_date, right(replace(x.trade_id, '-' || :bu, ''), 3)
+ORDER BY 1, 2
+  ]]></sql>
+  <expect ref="by_type" rows="&gt;=1" reason="a published settle run exists"/>
+  <expect ref="by_bucket" rows="&gt;=1"/>
+  <compress id="bundle" file="recon-cmp-01.zip"><include ref="by_type"/><include ref="by_bucket"/></compress>
+</rules>
