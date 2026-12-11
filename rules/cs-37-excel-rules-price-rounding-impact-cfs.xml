@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Client statement: what changes if the client workbook (Newclient_statement_round_format_All_Final_1.xlsx) is applied exactly.
+     Read-only. Swap MTM rounding (workbook step 2, MTM per trade) is measured by cs-33; this rule measures the other workbook steps:
+       A. Step 2: swap and KC/SB compo prices rounded to 6 per trade BEFORE consolidating. Today the code groups legs on the raw
+          price (StatementConsolidation.groupKey: TRADE_ID, EXPIRY_DATE, AVG_LONG_PRICE, AVG_SHORT_PRICE, EDSP). Rounding first can
+          merge rows. Outputs swap_rows_per_client (row counts, today vs workbook) and swap_rows_merged (each merged row).
+       B. Step 2 + step 3: the swap REF MONTH subtotal average price. Today it is the lots-weighted average of the raw prices
+          (weightedAverage at 10 dp, printed at 6). The workbook rounds each price to 6 first, then rounds to 8 after consolidating.
+          Output: swap_subtotal_price_changes.
+       C. Step 2: FX swap BUY/SELL price rounded to 4 per trade. The value-date subtotal is the nominal-weighted average, printed with
+          6 dp then 4 dp (PR 342). Output: fx_subtotal_price_changes. fx_direction_check shows the buy/sell sign assumption.
+       D. Step 7: SIP columns OR_EDSP_USD 2, EUR_USD_FORWARD 4, OR_EDSP_EUR 2, EUR_USD_SPOT 4 (today 6). Format only;
+          sip_clients lists who has SIP legs.
+     Approximations (read with care):
+       - TRADE_ID = contract number without the trailing A/B/C/R leg letter; client = contract prefix (as cs-13/cs-33).
+       - Long = active_lots > 0, short = active_lots < 0. Swap REF MONTH = product_code + contract_month of the cache
+         (the code takes the booking order month since PR 342). FX VALUE DATE = maturity_date, FX nominal = active_lots.
+       - Cache doubles are cast to numeric (15 significant digits); the code reads the JSON text. Binary-double tie effects of
+         sprintf/printf are not modelled.
+     Index shape: tenant_id, business_unit, value_date lead every WHERE. -->
+<rules name="cs-37-excel-rules-price-rounding-impact-cfs">
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="businessUnit" type="string" value="CFS"/>
+    <param name="valueDate" type="string" value="2026-12-04"/>
+  </parameters>
+
+  <!-- A. rows per client: raw-price key (today) vs 6-dp-price key (workbook) -->
+  <sql id="swap_rows_per_client" db="target" timeout="300" export="full"><![CDATA[
+WITH legs AS (
+  SELECT upper(split_part(c.contract_number, '_', 1)) AS client, lower(c.derivative_type) AS dtype,
+         regexp_replace(c.contract_number, '[ABCR]$', '') AS trade_key, c.maturity_date,
+         c.active_lots::numeric AS lots, c.traded_price::numeric AS price, c.future_price::numeric AS edsp
+  FROM opera.helper_client_statement_report_view_cache_table c
+  WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit AND c.value_date = CAST(:valueDate AS date)
+    AND lower(c.derivative_type) IN ('future', 'cs_future')
+), k AS (
+  SELECT client, dtype,
+         concat_ws('|', trade_key, maturity_date, edsp,
+                   coalesce(CASE WHEN lots > 0 THEN price END::text, '-'),
+                   coalesce(CASE WHEN lots < 0 THEN price END::text, '-')) AS key_today,
+         concat_ws('|', trade_key, maturity_date, edsp,
+                   coalesce(CASE WHEN lots > 0 THEN round(price, 6) END::text, '-'),
+                   coalesce(CASE WHEN lots < 0 THEN round(price, 6) END::text, '-')) AS key_workbook
+  FROM legs
+)
+SELECT client, dtype, count(*) AS legs, count(DISTINCT key_today) AS rows_today, count(DISTINCT key_workbook) AS rows_workbook,
+       count(DISTINCT key_today) - count(DISTINCT key_workbook) AS rows_merged
+FROM k GROUP BY client, dtype
+ORDER BY rows_merged DESC, client, dtype
+  ]]></sql>
+
+  <!-- A. each workbook row that today prints as two or more rows -->
+  <sql id="swap_rows_merged" db="target" timeout="300" export="full"><![CDATA[
+WITH legs AS (
+  SELECT upper(split_part(c.contract_number, '_', 1)) AS client, lower(c.derivative_type) AS dtype,
+         regexp_replace(c.contract_number, '[ABCR]$', '') AS trade_key, c.maturity_date,
+         c.active_lots::numeric AS lots, c.traded_price::numeric AS price, c.future_price::numeric AS edsp
+  FROM opera.helper_client_statement_report_view_cache_table c
+  WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit AND c.value_date = CAST(:valueDate AS date)
+    AND lower(c.derivative_type) IN ('future', 'cs_future')
+), k AS (
+  SELECT client, dtype, trade_key, maturity_date, edsp, lots, price,
+         CASE WHEN lots > 0 THEN round(price, 6) END AS long_price_6dp,
+         CASE WHEN lots < 0 THEN round(price, 6) END AS short_price_6dp
+  FROM legs
+)
+SELECT client, dtype, trade_key, maturity_date, edsp, long_price_6dp, short_price_6dp,
+       count(*) AS legs, count(DISTINCT price) AS raw_prices_today, min(price) AS min_raw_price, max(price) AS max_raw_price,
+       sum(lots) AS lots
+FROM k
+GROUP BY client, dtype, trade_key, maturity_date, edsp, long_price_6dp, short_price_6dp
+HAVING count(DISTINCT price) > 1
+ORDER BY client, trade_key, maturity_date
+LIMIT 500
+  ]]></sql>
+
+  <!-- B. REF MONTH subtotal average prices -->
+  <sql id="swap_subtotal_price_changes" db="target" timeout="300" export="full"><![CDATA[
+WITH legs AS (
+  SELECT upper(split_part(c.contract_number, '_', 1)) AS client, lower(c.derivative_type) AS dtype,
+         c.product_code, c.contract_month,
+         c.active_lots::numeric AS lots, c.traded_price::numeric AS price
+  FROM opera.helper_client_statement_report_view_cache_table c
+  WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit AND c.value_date = CAST(:valueDate AS date)
+    AND lower(c.derivative_type) IN ('future', 'cs_future')
+), a AS (
+  SELECT client, dtype, product_code, contract_month, count(*) AS legs,
+         round(sum(lots * price) FILTER (WHERE lots > 0) / nullif(sum(lots) FILTER (WHERE lots > 0), 0), 10) AS long_raw,
+         round(sum(lots * round(price, 6)) FILTER (WHERE lots > 0) / nullif(sum(lots) FILTER (WHERE lots > 0), 0), 10) AS long_wb,
+         round(sum(lots * price) FILTER (WHERE lots < 0) / nullif(sum(lots) FILTER (WHERE lots < 0), 0), 10) AS short_raw,
+         round(sum(lots * round(price, 6)) FILTER (WHERE lots < 0) / nullif(sum(lots) FILTER (WHERE lots < 0), 0), 10) AS short_wb
+  FROM legs GROUP BY client, dtype, product_code, contract_month
+), p AS (
+  SELECT client, dtype, product_code, contract_month, legs,
+         round(long_raw, 6) AS avg_long_today, round(round(long_wb, 8), 6) AS avg_long_workbook,
+         round(short_raw, 6) AS avg_short_today, round(round(short_wb, 8), 6) AS avg_short_workbook
+  FROM a
+)
+SELECT *, (avg_long_today IS DISTINCT FROM avg_long_workbook) AS long_changes,
+       (avg_short_today IS DISTINCT FROM avg_short_workbook) AS short_changes
+FROM p
+WHERE avg_long_today IS DISTINCT FROM avg_long_workbook OR avg_short_today IS DISTINCT FROM avg_short_workbook
+ORDER BY client, product_code, contract_month
+LIMIT 500
+  ]]></sql>
+
+  <!-- B. count of subtotal rows checked, so 0 changes can be told apart from 0 rows -->
+  <sql id="swap_subtotal_rows_checked" db="target" timeout="300" export="full"><![CDATA[
+SELECT count(DISTINCT (upper(split_part(c.contract_number, '_', 1)), lower(c.derivative_type), c.product_code, c.contract_month)) AS subtotal_rows,
+       count(*) AS legs
+FROM opera.helper_client_statement_report_view_cache_table c
+WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit AND c.value_date = CAST(:valueDate AS date)
+  AND lower(c.derivative_type) IN ('future', 'cs_future')
+  ]]></sql>
+
+  <!-- C. FX swap value-date subtotal prices: today round(round(avg raw, 6), 4); workbook prices to 4 first, then 8, 6, 4 -->
+  <sql id="fx_subtotal_price_changes" db="target" timeout="300" export="full"><![CDATA[
+WITH legs AS (
+  SELECT upper(split_part(c.contract_number, '_', 1)) AS client, lower(c.derivative_type) AS dtype, c.maturity_date,
+         c.active_lots::numeric AS nominal, c.traded_price::numeric AS price
+  FROM opera.helper_client_statement_report_view_cache_table c
+  WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit AND c.value_date = CAST(:valueDate AS date)
+    AND lower(c.derivative_type) LIKE 'fx_forward%'
+), a AS (
+  SELECT client, dtype, maturity_date, count(*) AS legs,
+         round(sum(nominal * price) FILTER (WHERE nominal > 0) / nullif(sum(nominal) FILTER (WHERE nominal > 0), 0), 10) AS buy_raw,
+         round(sum(nominal * round(price, 4)) FILTER (WHERE nominal > 0) / nullif(sum(nominal) FILTER (WHERE nominal > 0), 0), 10) AS buy_wb,
+         round(sum(nominal * price) FILTER (WHERE nominal < 0) / nullif(sum(nominal) FILTER (WHERE nominal < 0), 0), 10) AS sell_raw,
+         round(sum(nominal * round(price, 4)) FILTER (WHERE nominal < 0) / nullif(sum(nominal) FILTER (WHERE nominal < 0), 0), 10) AS sell_wb
+  FROM legs GROUP BY client, dtype, maturity_date
+), p AS (
+  SELECT client, dtype, maturity_date, legs,
+         round(round(buy_raw, 6), 4) AS buy_today, round(round(round(buy_wb, 8), 6), 4) AS buy_workbook,
+         round(round(sell_raw, 6), 4) AS sell_today, round(round(round(sell_wb, 8), 6), 4) AS sell_workbook
+  FROM a
+)
+SELECT *, (SELECT count(*) FROM p) AS subtotal_rows_checked
+FROM p
+WHERE buy_today IS DISTINCT FROM buy_workbook OR sell_today IS DISTINCT FROM sell_workbook
+ORDER BY client, maturity_date
+LIMIT 500
+  ]]></sql>
+
+  <!-- C. sign of nominal vs trade direction for FX legs: checks the buy = positive assumption -->
+  <sql id="fx_direction_check" db="target" timeout="120" export="full"><![CDATA[
+SELECT lower(c.derivative_type) AS dtype, c.trade_direction, sign(c.active_lots) AS nominal_sign, count(*) AS legs,
+       count(DISTINCT upper(split_part(c.contract_number, '_', 1))) AS clients
+FROM opera.helper_client_statement_report_view_cache_table c
+WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit AND c.value_date = CAST(:valueDate AS date)
+  AND lower(c.derivative_type) LIKE 'fx_forward%'
+GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
+  ]]></sql>
+
+  <!-- D. clients with SIP legs (their SIP columns change format only) -->
+  <sql id="sip_clients" db="target" timeout="120" export="full"><![CDATA[
+SELECT upper(split_part(c.contract_number, '_', 1)) AS client, count(*) AS sip_legs,
+       count(DISTINCT regexp_replace(c.contract_number, '[ABCR]$', '')) AS sip_trades,
+       min(c.future_price) AS min_or_edsp, max(c.future_price) AS max_or_edsp
+FROM opera.helper_client_statement_report_view_cache_table c
+WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit AND c.value_date = CAST(:valueDate AS date)
+  AND lower(c.derivative_type) = 'avg_swap_cc'
+GROUP BY 1 ORDER BY 1
+  ]]></sql>
+
+  <sql id="cache_freshness" db="target" timeout="60" export="full"><![CDATA[
+SELECT c.value_date, count(*) AS rows
+FROM opera.helper_client_statement_report_view_cache_table c
+WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit AND c.value_date >= CAST(:valueDate AS date) - 40
+GROUP BY c.value_date ORDER BY c.value_date
+  ]]></sql>
+
+  <expect ref="swap_rows_per_client" rows=">=1" reason="Informational: if 0 rows, the cache is not on the requested value date (see cache_freshness)"/>
+  <compress id="bundle" file="cs-37-excel-rules-price-rounding-impact-cfs.zip">
+    <include ref="swap_rows_per_client"/>
+    <include ref="swap_rows_merged"/>
+    <include ref="swap_subtotal_price_changes"/>
+    <include ref="swap_subtotal_rows_checked"/>
+    <include ref="fx_subtotal_price_changes"/>
+    <include ref="fx_direction_check"/>
+    <include ref="sip_clients"/>
+    <include ref="cache_freshness"/>
+  </compress>
+</rules>
