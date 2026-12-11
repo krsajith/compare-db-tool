@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Recon settle builder v12 (speed steps 3 and 5 plus progress label) against v11: same rows, and how long it took.
+     Old side: run 254c6e0f, the v11 CFS settle run published on 10 Dec 11:51 (settlement 3 Dec, value date 4 Dec), 1,231,729 rows, about 525 s.
+     New side: the latest COMPLETED CFS settle run of the same settlement date that is not the old run. Do one CFS settle refresh on dev after the
+     v12 deploy, wait for COMPLETED, then run this rule.
+     Every column of recon_settle_snapshot is compared except uuid, run_id, builder_version and the four audit columns (both runs keep all old runs).
+     A difference can also come from dev data changed between the two runs (prices or trades for 4 Dec edited since 10 Dec): column-counts names
+     the columns, sample-trades shows the trades, so the cause can be checked before blaming v12.
+     Run with: target-env postgres-dev, session statement_timeout=0. Read only. -->
+<rules name="recon-slow-05-v12-vs-v11-cfs">
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+    <param name="settlement_date" type="date" value="2026-12-03"/>
+    <param name="old_run" type="string" value="254c6e0f-7015-497d-adae-ced2b308902a"/>
+  </parameters>
+
+  <!-- Is v12 installed, and the latest runs with their real duration (completed_at is correct after PR 374). -->
+  <sql id="runs" db="target" export="full" timeout="120"><![CDATA[
+    SELECT r.uuid::text AS run_id, r.status, r.requested_by, r.started_at, r.completed_at,
+           round(extract(epoch FROM (r.completed_at - r.started_at))) AS seconds_by_completed_at,
+           round(extract(epoch FROM (p.published_at - r.started_at))) AS seconds_by_publish,
+           r.row_count,
+           (SELECT count(*) FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace
+             WHERE n.nspname = 'opera' AND f.proname = 'recon_materialize_settle' AND f.prosrc LIKE '%v_usdinn%') AS v12_installed
+    FROM opera.recon_refresh_run r
+    LEFT JOIN opera.recon_snapshot_pointer p
+      ON p.tenant_id = r.tenant_id AND p.business_unit = r.business_unit AND p.view_type = r.view_type
+     AND p.settlement_date = r.resolved_settlement_date AND p.published_run_id = r.uuid
+    WHERE r.tenant_id = :tenant AND r.business_unit = :bu AND r.view_type = 'SETTLE_PRICING'
+      AND r.resolved_settlement_date = :settlement_date
+    ORDER BY r.requested_at DESC
+    LIMIT 5
+  ]]></sql>
+  <expect ref="runs" column="v12_installed" equals="1" reason="v12 must be on dev before this check means anything"/>
+
+  <!-- Row-for-row: hash of every compared column, paired by trade_id. -->
+  <sql id="row-check" db="target" export="full" timeout="3600"><![CDATA[
+    WITH new_run AS (
+        SELECT r.uuid FROM opera.recon_refresh_run r
+        WHERE r.tenant_id = :tenant AND r.business_unit = :bu AND r.view_type = 'SETTLE_PRICING'
+          AND r.resolved_settlement_date = :settlement_date AND r.status = 'COMPLETED' AND r.uuid <> CAST(:old_run AS uuid)
+        ORDER BY r.requested_at DESC LIMIT 1
+    ), o AS (
+        SELECT s.trade_id, md5((to_jsonb(s) - ARRAY['uuid','run_id','builder_version','created_by','updated_by','created_timestamp','updated_timestamp'])::text) AS h
+        FROM opera.recon_settle_snapshot s
+        WHERE s.tenant_id = :tenant AND s.business_unit = :bu AND s.settlement_date = :settlement_date AND s.run_id = CAST(:old_run AS uuid)
+    ), n AS (
+        SELECT s.trade_id, md5((to_jsonb(s) - ARRAY['uuid','run_id','builder_version','created_by','updated_by','created_timestamp','updated_timestamp'])::text) AS h
+        FROM opera.recon_settle_snapshot s JOIN new_run nr ON s.run_id = nr.uuid
+        WHERE s.tenant_id = :tenant AND s.business_unit = :bu AND s.settlement_date = :settlement_date
+    )
+    SELECT (SELECT uuid::text FROM new_run) AS new_run_id,
+           (SELECT count(*) FROM o) AS old_rows,
+           (SELECT count(*) FROM n) AS new_rows,
+           (SELECT count(*) - count(DISTINCT trade_id) FROM o) AS old_duplicate_trade_ids,
+           (SELECT count(*) - count(DISTINCT trade_id) FROM n) AS new_duplicate_trade_ids,
+           count(*) FILTER (WHERE o.trade_id IS NOT NULL AND n.trade_id IS NOT NULL AND o.h = n.h) AS same_rows,
+           count(*) FILTER (WHERE o.trade_id IS NOT NULL AND n.trade_id IS NOT NULL AND o.h <> n.h) AS different_rows,
+           count(*) FILTER (WHERE n.trade_id IS NULL) AS only_old,
+           count(*) FILTER (WHERE o.trade_id IS NULL) AS only_new
+    FROM o FULL JOIN n ON n.trade_id = o.trade_id
+  ]]></sql>
+  <expect ref="row-check" rows="1" reason="one summary row"/>
+  <expect ref="row-check" column="old_rows" equals="1231729" reason="the v11 run of 10 Dec"/>
+  <expect ref="row-check" column="old_duplicate_trade_ids" equals="0" reason="trade_id is a unique pairing key"/>
+  <expect ref="row-check" column="new_duplicate_trade_ids" equals="0" reason="trade_id is a unique pairing key"/>
+  <expect ref="row-check" column="different_rows" equals="0" reason="v12 changes speed only: every column the same"/>
+  <expect ref="row-check" column="only_old" equals="0" reason="same trade population"/>
+  <expect ref="row-check" column="only_new" equals="0" reason="same trade population"/>
+
+  <!-- If anything differs: which columns, and how many trades each. -->
+  <sql id="column-counts" db="target" export="full" timeout="3600"><![CDATA[
+    WITH new_run AS (
+        SELECT r.uuid FROM opera.recon_refresh_run r
+        WHERE r.tenant_id = :tenant AND r.business_unit = :bu AND r.view_type = 'SETTLE_PRICING'
+          AND r.resolved_settlement_date = :settlement_date AND r.status = 'COMPLETED' AND r.uuid <> CAST(:old_run AS uuid)
+        ORDER BY r.requested_at DESC LIMIT 1
+    ), o AS (
+        SELECT s.trade_id, to_jsonb(s) - ARRAY['uuid','run_id','builder_version','created_by','updated_by','created_timestamp','updated_timestamp'] AS j
+        FROM opera.recon_settle_snapshot s
+        WHERE s.tenant_id = :tenant AND s.business_unit = :bu AND s.settlement_date = :settlement_date AND s.run_id = CAST(:old_run AS uuid)
+    ), n AS (
+        SELECT s.trade_id, to_jsonb(s) - ARRAY['uuid','run_id','builder_version','created_by','updated_by','created_timestamp','updated_timestamp'] AS j
+        FROM opera.recon_settle_snapshot s JOIN new_run nr ON s.run_id = nr.uuid
+        WHERE s.tenant_id = :tenant AND s.business_unit = :bu AND s.settlement_date = :settlement_date
+    ), diff AS (
+        SELECT o.trade_id, o.j AS oj, n.j AS nj FROM o JOIN n ON n.trade_id = o.trade_id WHERE o.j <> n.j
+    )
+    SELECT e.key AS column_name, count(*) AS trades_different,
+           min(d.trade_id) AS example_trade, min(d.oj ->> e.key) AS example_old, min(d.nj ->> e.key) AS example_new
+    FROM diff d CROSS JOIN LATERAL jsonb_each(d.oj) e
+    WHERE (d.nj -> e.key) IS DISTINCT FROM e.value
+    GROUP BY e.key
+    ORDER BY count(*) DESC
+  ]]></sql>
+  <expect ref="column-counts" rows="0" reason="no column differs between v11 and v12"/>
+
+  <!-- Up to 200 differing trades with the column names that differ. -->
+  <sql id="sample-trades" db="target" export="full" timeout="3600"><![CDATA[
+    WITH new_run AS (
+        SELECT r.uuid FROM opera.recon_refresh_run r
+        WHERE r.tenant_id = :tenant AND r.business_unit = :bu AND r.view_type = 'SETTLE_PRICING'
+          AND r.resolved_settlement_date = :settlement_date AND r.status = 'COMPLETED' AND r.uuid <> CAST(:old_run AS uuid)
+        ORDER BY r.requested_at DESC LIMIT 1
+    ), o AS (
+        SELECT s.trade_id, to_jsonb(s) - ARRAY['uuid','run_id','builder_version','created_by','updated_by','created_timestamp','updated_timestamp'] AS j
+        FROM opera.recon_settle_snapshot s
+        WHERE s.tenant_id = :tenant AND s.business_unit = :bu AND s.settlement_date = :settlement_date AND s.run_id = CAST(:old_run AS uuid)
+    ), n AS (
+        SELECT s.trade_id, to_jsonb(s) - ARRAY['uuid','run_id','builder_version','created_by','updated_by','created_timestamp','updated_timestamp'] AS j
+        FROM opera.recon_settle_snapshot s JOIN new_run nr ON s.run_id = nr.uuid
+        WHERE s.tenant_id = :tenant AND s.business_unit = :bu AND s.settlement_date = :settlement_date
+    )
+    SELECT o.trade_id, o.j ->> 'derivative_type' AS derivative_type, o.j ->> 'deal_status' AS deal_status,
+           (SELECT string_agg(e.key || ': ' || coalesce(e.value::text, 'null') || ' / ' || coalesce((n.j -> e.key)::text, 'null'), '; ' ORDER BY e.key)
+              FROM jsonb_each(o.j) e WHERE (n.j -> e.key) IS DISTINCT FROM e.value) AS old_new_values
+    FROM o JOIN n ON n.trade_id = o.trade_id
+    WHERE o.j <> n.j
+    ORDER BY o.trade_id
+    LIMIT 200
+  ]]></sql>
+
+  <compress id="bundle" file="recon-slow-05-v12-vs-v11-cfs.zip">
+    <include ref="runs"/>
+    <include ref="row-check"/>
+    <include ref="column-counts"/>
+    <include ref="sample-trades"/>
+  </compress>
+</rules>
