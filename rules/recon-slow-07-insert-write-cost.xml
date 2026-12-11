@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Recon settle step 20 (the insert, 58 s for 1.2 M CFS rows on dev, 11 Dec 2026): how much of it is writing. Read only, light: no full table scan.
+     table-size  : heap, TOAST and index sizes of recon_settle_snapshot, live/dead rows, insert/update counters, last vacuum and analyze.
+     runs-kept   : completed refresh runs per BU and view with their row counts. Snapshot runs are never deleted, so this is what the table holds.
+     row-width   : average stored row size of the published CFS run (20,000 rows read through ix_recon_settle_published).
+     settings    : WAL and checkpoint settings that decide write cost, and whether pg_stat_statements is installed. -->
+<rules name="recon-slow-07-insert-write-cost">
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+  </parameters>
+
+  <sql id="table-size" db="target" export="full" timeout="120"><![CDATA[
+    SELECT c.relname, c.reltuples::bigint AS est_rows, st.n_live_tup, st.n_dead_tup, st.n_tup_ins, st.n_tup_upd, st.n_tup_hot_upd, st.n_tup_del,
+           pg_size_pretty(pg_relation_size(c.oid)) AS heap, pg_size_pretty(COALESCE(pg_total_relation_size(c.reltoastrelid), 0)) AS toast,
+           pg_size_pretty(pg_indexes_size(c.oid)) AS indexes, pg_size_pretty(pg_total_relation_size(c.oid)) AS total,
+           st.last_vacuum, st.last_autovacuum, st.last_analyze, st.last_autoanalyze, st.autovacuum_count
+    FROM pg_class c JOIN pg_stat_user_tables st ON st.relid = c.oid
+    WHERE c.oid = 'opera.recon_settle_snapshot'::regclass
+  ]]></sql>
+  <expect ref="table-size" rows="1" reason="one table"/>
+
+  <sql id="runs-kept" db="target" export="full" timeout="120"><![CDATA[
+    SELECT r.business_unit, r.view_type, r.resolved_settlement_date, count(*) AS completed_runs, sum(r.row_count) AS rows_in_runs,
+           min(r.requested_at) AS first_run, max(r.requested_at) AS last_run
+    FROM opera.recon_refresh_run r
+    WHERE r.tenant_id = :tenant AND r.status = 'COMPLETED'
+    GROUP BY r.business_unit, r.view_type, r.resolved_settlement_date
+    ORDER BY r.view_type, sum(r.row_count) DESC NULLS LAST
+  ]]></sql>
+
+  <sql id="row-width" db="target" export="full" timeout="300"><![CDATA[
+    SELECT p.published_run_id::text AS run_id, count(*) AS sampled_rows, round(avg(pg_column_size(s.*))) AS avg_row_bytes,
+           max(pg_column_size(s.*)) AS max_row_bytes
+    FROM opera.recon_snapshot_pointer p
+    CROSS JOIN LATERAL (
+        SELECT x.* FROM opera.recon_settle_snapshot x
+        WHERE x.tenant_id = p.tenant_id AND x.business_unit = p.business_unit AND x.settlement_date = p.settlement_date AND x.run_id = p.published_run_id
+        LIMIT 20000) s
+    WHERE p.tenant_id = :tenant AND p.business_unit = :bu AND p.view_type = 'SETTLE_PRICING'
+    GROUP BY p.published_run_id
+  ]]></sql>
+
+  <sql id="settings" db="target" export="full" timeout="60"><![CDATA[
+    SELECT s.name, s.setting, s.unit, s.source
+    FROM pg_settings s
+    WHERE s.name IN ('wal_compression', 'full_page_writes', 'checkpoint_timeout', 'max_wal_size', 'synchronous_commit', 'wal_buffers',
+                     'shared_buffers', 'effective_io_concurrency', 'autovacuum_vacuum_insert_threshold', 'track_io_timing', 'shared_preload_libraries')
+    UNION ALL
+    SELECT 'extension ' || e.extname, e.extversion, NULL, 'installed' FROM pg_extension e WHERE e.extname IN ('pg_stat_statements', 'auto_explain')
+    ORDER BY 1
+  ]]></sql>
+
+  <compress id="bundle" file="recon-slow-07-insert-write-cost.zip">
+    <include ref="table-size"/>
+    <include ref="runs-kept"/>
+    <include ref="row-width"/>
+    <include ref="settings"/>
+  </compress>
+</rules>
