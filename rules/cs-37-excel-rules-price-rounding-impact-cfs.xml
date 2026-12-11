@@ -7,7 +7,7 @@
        B. Step 2 + step 3: the swap REF MONTH subtotal average price. Today it is the lots-weighted average of the raw prices
           (weightedAverage at 10 dp, printed at 6). The workbook rounds each price to 6 first, then rounds to 8 after consolidating.
           Output: swap_subtotal_price_changes.
-       C. Step 2: FX swap BUY/SELL price rounded to 4 per trade. The value-date subtotal is the nominal-weighted average, printed with
+       C. (11-Dec fix: FX legs have no contract_number, so the client is client_code.) Step 2: FX swap BUY/SELL price rounded to 4 per trade. The value-date subtotal is the nominal-weighted average, printed with
           6 dp then 4 dp (PR 342). Output: fx_subtotal_price_changes. fx_direction_check shows the buy/sell sign assumption.
        D. Step 7: SIP columns OR_EDSP_USD 2, EUR_USD_FORWARD 4, OR_EDSP_EUR 2, EUR_USD_SPOT 4 (today 6). Format only;
           sip_clients lists who has SIP legs.
@@ -117,7 +117,8 @@ WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit AND c.value_date
   <!-- C. FX swap value-date subtotal prices: today round(round(avg raw, 6), 4); workbook prices to 4 first, then 8, 6, 4 -->
   <sql id="fx_subtotal_price_changes" db="target" timeout="300" export="full"><![CDATA[
 WITH legs AS (
-  SELECT upper(split_part(c.contract_number, '_', 1)) AS client, lower(c.derivative_type) AS dtype, c.maturity_date,
+  SELECT coalesce(nullif(upper(btrim(c.client_code)), ''), upper(split_part(c.contract_number, '_', 1))) AS client,
+         lower(c.derivative_type) AS dtype, c.maturity_date,
          c.active_lots::numeric AS nominal, c.traded_price::numeric AS price
   FROM opera.helper_client_statement_report_view_cache_table c
   WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit AND c.value_date = CAST(:valueDate AS date)
@@ -145,7 +146,8 @@ LIMIT 500
   <!-- C. sign of nominal vs trade direction for FX legs: checks the buy = positive assumption -->
   <sql id="fx_direction_check" db="target" timeout="120" export="full"><![CDATA[
 SELECT lower(c.derivative_type) AS dtype, c.trade_direction, sign(c.active_lots) AS nominal_sign, count(*) AS legs,
-       count(DISTINCT upper(split_part(c.contract_number, '_', 1))) AS clients
+       count(DISTINCT upper(btrim(c.client_code))) AS clients, count(*) FILTER (WHERE nullif(btrim(c.client_code), '') IS NULL) AS legs_without_client_code,
+       count(*) FILTER (WHERE c.contract_number IS NULL) AS legs_without_contract_number
 FROM opera.helper_client_statement_report_view_cache_table c
 WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit AND c.value_date = CAST(:valueDate AS date)
   AND lower(c.derivative_type) LIKE 'fx_forward%'
