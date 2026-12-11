@@ -22,7 +22,7 @@
            round(extract(epoch FROM (p.published_at - r.started_at))) AS seconds_by_publish,
            r.row_count,
            (SELECT count(*) FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace
-             WHERE n.nspname = 'opera' AND f.proname = 'recon_materialize_settle' AND f.prosrc LIKE '%v_usdinn%') AS v12_installed
+             WHERE n.nspname = 'opera' AND f.proname = 'recon_materialize_settle' AND f.prosrc LIKE '%application_name%') AS v12_installed
     FROM opera.recon_refresh_run r
     LEFT JOIN opera.recon_snapshot_pointer p
       ON p.tenant_id = r.tenant_id AND p.business_unit = r.business_unit AND p.view_type = r.view_type
