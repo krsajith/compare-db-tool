@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Recon settle speed after v13 (11 Dec 2026): step times of the latest refreshes and how the snapshot indexes are used. Read only. Run on dev and on UAT.
+     step-times : recon_refresh_run.stage_timings of the latest runs per BU and view, one row per step, slowest first (filled from builder v13 and the
+                  refresh service; NULL before v13). Times in ms.
+     index-use  : every index of the three recon snapshot tables: scans since the statistics were reset, size. Question to answer:
+                  is idx_recon_settle_snapshot_tenant_bu_updated_ts (tenant_id, upper(business_unit), updated_timestamp DESC, not in Liquibase) ever read?
+                  idx_scan = 0 over a long stats window means nobody reads it, so it only costs write time on every refresh.
+     stats-window : when the statistics were last reset, so idx_scan can be read as "since" that date. -->
+<rules name="recon-slow-06-step-times-and-index-use">
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="step-times" db="target" export="full" timeout="120"><![CDATA[
+    WITH runs AS (
+        SELECT r.uuid, r.business_unit, r.view_type, r.resolved_settlement_date, r.status, r.started_at, r.completed_at, r.row_count, r.stage_timings,
+               row_number() OVER (PARTITION BY r.business_unit, r.view_type ORDER BY r.requested_at DESC) AS n
+        FROM opera.recon_refresh_run r
+        WHERE r.tenant_id = :tenant AND r.stage_timings IS NOT NULL
+    )
+    SELECT r.business_unit, r.view_type, r.uuid::text AS run_id, r.resolved_settlement_date, r.status, r.row_count,
+           round(extract(epoch FROM (r.completed_at - r.started_at))) AS run_seconds,
+           e.key AS step, (e.value #>> '{}')::numeric AS ms
+    FROM runs r CROSS JOIN LATERAL jsonb_each(r.stage_timings) e
+    WHERE r.n <= 2 AND e.key <> 'rows'
+    ORDER BY r.business_unit, r.view_type, r.started_at DESC, (e.value #>> '{}')::numeric DESC
+  ]]></sql>
+
+  <sql id="index-use" db="target" export="full" timeout="120"><![CDATA[
+    SELECT s.relname AS table_name, s.indexrelname AS index_name, s.idx_scan,
+           pg_size_pretty(pg_relation_size(s.indexrelid)) AS index_size, pg_get_indexdef(s.indexrelid) AS definition
+    FROM pg_stat_user_indexes s
+    WHERE s.schemaname = 'opera' AND s.relname IN ('recon_settle_snapshot', 'recon_actual_snapshot', 'recon_traders_snapshot')
+    ORDER BY s.relname, s.idx_scan
+  ]]></sql>
+
+  <sql id="stats-window" db="target" export="full" timeout="60"><![CDATA[
+    SELECT d.datname, d.stats_reset, now() AS checked_at, version() AS server_version
+    FROM pg_stat_database d WHERE d.datname = current_database()
+  ]]></sql>
+  <expect ref="stats-window" rows="1" reason="the statistics window of this database"/>
+
+  <compress id="bundle" file="recon-slow-06-step-times-and-index-use.zip">
+    <include ref="step-times"/>
+    <include ref="index-use"/>
+    <include ref="stats-window"/>
+  </compress>
+</rules>
