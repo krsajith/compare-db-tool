@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Recon settle speed (plan steps 3 and 5): the SAME two stages as rule recon-slow-03, in the proposed shape, to compare against 03.
+     Changes against 03 (and against recon_materialize_settle v11):
+       1. nested loops allowed (run WITHOUT the session flag enable_nestloop=off), so small inputs can use per-row index lookups;
+       2. rb_siv: the value date is also given as a constant on every lookup (sp, sv1, sv2, u1, u2, sc, ua), so each lookup can use its date index.
+     rb_fx keeps its v11 text: it shows what nested loops alone do for that stage.
+     The result rows must be the same as 03: compare the actual row counts on the top node of each plan.
+     Run AFTER 03, with no recon refresh going on. About 15 minutes.
+     Command (dev), from C:/tools/compare-db-tool, flags: target-env postgres-dev, session work_mem=256MB, session jit=off,
+     session statement_timeout=0 (no enable_nestloop flag). Exact line is in the chat and in OPTIMISATION_PLAN.md. -->
+<rules name="recon-slow-04-explain-rbfx-rbsiv-proposed">
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+    <param name="settlement_date" type="date" value="2026-12-03"/>
+    <param name="value_date" type="date" value="2026-12-04"/>
+  </parameters>
+
+  <!-- Which run the inputs come from, and its size. -->
+  <sql id="inputs" db="target" export="full" timeout="600"><![CDATA[
+    SELECT p.published_run_id::text AS run_id, p.published_at,
+           count(*) AS snapshot_rows,
+           count(DISTINCT s.source_trade_id) AS trades,
+           count(DISTINCT s.security_id) AS securities,
+           current_setting('enable_nestloop') AS enable_nestloop,
+           current_setting('work_mem') AS work_mem,
+           current_setting('jit') AS jit
+    FROM opera.recon_snapshot_pointer p
+    JOIN opera.recon_settle_snapshot s
+      ON s.tenant_id = p.tenant_id AND s.business_unit = p.business_unit
+     AND s.settlement_date = p.settlement_date AND s.run_id = p.published_run_id
+    WHERE p.tenant_id = :tenant AND p.business_unit = :bu
+      AND p.view_type = 'SETTLE_PRICING' AND p.settlement_date = :settlement_date
+    GROUP BY p.published_run_id, p.published_at
+  ]]></sql>
+  <expect ref="inputs" rows="1" reason="one published CFS settle run for the settlement date"/>
+  <expect ref="inputs" column="enable_nestloop" equals="on" reason="this rule measures the plans with nested loops allowed; do not pass enable_nestloop=off"/>
+
+  <!-- Stage 7 rb_fx, v11 statement unchanged; only nested loops are allowed. -->
+  <explain id="rbfx" db="target" timeout="1800" buffers="true"><![CDATA[
+    WITH run AS MATERIALIZED (
+        SELECT p.published_run_id
+        FROM opera.recon_snapshot_pointer p
+        WHERE p.tenant_id = :tenant AND p.business_unit = :bu
+          AND p.view_type = 'SETTLE_PRICING' AND p.settlement_date = :settlement_date
+    ), rb_deal AS MATERIALIZED (
+        SELECT DISTINCT s.source_trade_id::text AS trade_id
+        FROM opera.recon_settle_snapshot s
+        JOIN run r ON s.run_id = r.published_run_id
+        WHERE s.tenant_id = :tenant AND s.business_unit = :bu AND s.settlement_date = :settlement_date
+    ), eligible_deal AS MATERIALIZED (
+        SELECT d.trade_id, d.is_fixing_done, d.security_id, s.underlying1_id, s.currency,
+               s.derivative_type, s.product_code
+        FROM opera.cloned_deal_ticket_table d
+        JOIN opera.cloned_security_info_table s
+          ON s.tenant_id = d.tenant_id AND s.business_unit = d.business_unit AND s.security_id = d.security_id
+        WHERE d.tenant_id = :tenant AND d.business_unit = :bu
+          AND d.trade_id IN (SELECT x.trade_id FROM rb_deal x)
+    ), day_rates AS MATERIALIZED (
+        SELECT DISTINCT ON (upper(x.underlying_id)) upper(x.underlying_id) AS uid, x.settle_value
+        FROM opera.underlying_settle_value_table x
+        WHERE x.tenant_id = :tenant AND x.value_date = :value_date
+        ORDER BY upper(x.underlying_id), x.underlying_id
+    )
+    SELECT DISTINCT
+        d.trade_id::text AS trade_id,
+        CASE WHEN upper(:bu) IN ('CFS','ORM')
+              AND left(upper(d.product_code), 9) = 'CR USDINN'
+              AND lower(pm.curr_mult_type) = 'division'
+              AND d.is_fixing_done = 0
+              AND left(lower(d.derivative_type), 3) <> 'cs_'
+              AND lower(d.derivative_type) NOT IN ('fx_vanilla_call','fx_vanilla_put','fx_amer_down_in_call','fx_amer_down_in_put','fx_amer_down_out_call','fx_amer_down_out_put','fx_amer_up_in_call','fx_amer_up_in_put','fx_amer_up_out_call','fx_amer_up_out_put','fx_euro_down_in_call','fx_euro_down_in_put','fx_euro_down_out_call','fx_euro_down_out_put','fx_euro_up_in_call','fx_euro_up_in_put','fx_euro_up_out_call','fx_euro_up_out_put')
+             THEN 1 / NULLIF(usdinn.settle_value::numeric, 0)
+             ELSE opera.fn_recon_fx_nc_factor_value(
+                 :bu, d.derivative_type, d.product_code, pm.curr_mult_type, d.is_fixing_done::numeric,
+                 pm.constant_nc_factor::numeric, pm.constant_curr_mult::numeric, f.fixing_rate::numeric,
+                 conversion.settle_value::numeric, underlying.settle_value::numeric)::numeric
+        END AS fx_nc_factor
+    FROM eligible_deal d
+    LEFT JOIN opera.underlying_list_table ul
+      ON ul.tenant_id = :tenant AND ul.underlying_id = d.underlying1_id
+    LEFT JOIN opera.product_master_table pm
+      ON pm.tenant_id = :tenant
+     AND pm.invenio_product_code = opera.fn_recon_invenio_product_code(
+            :bu, ul.underlying_id, ul.invenio_product_code, d.derivative_type, d.security_id, d.currency)
+    LEFT JOIN opera.fixing_table f
+      ON f.tenant_id = :tenant AND f.business_unit = :bu AND f.trade_id = d.trade_id
+    LEFT JOIN day_rates conversion ON conversion.uid = upper(pm.curr_mult_factor)
+    LEFT JOIN day_rates underlying ON underlying.uid = upper(d.underlying1_id)
+    LEFT JOIN day_rates usdinn ON usdinn.uid = 'CR USDINN SPOT FBIL'
+  ]]></explain>
+  <expect ref="rbfx" max-ms="150000" reason="rewrite target 60 to 150 s (9 Dec: 618 s); FAIL today is the baseline"/>
+
+  <!-- Stage 8a rb_hsi (inputs only) and stage 8b rb_siv, with the constant value date on every lookup. -->
+  <explain id="rbsiv" db="target" timeout="1800" buffers="true"><![CDATA[
+    WITH run AS MATERIALIZED (
+        SELECT p.published_run_id
+        FROM opera.recon_snapshot_pointer p
+        WHERE p.tenant_id = :tenant AND p.business_unit = :bu
+          AND p.view_type = 'SETTLE_PRICING' AND p.settlement_date = :settlement_date
+    ), rb_sec AS MATERIALIZED (
+        SELECT DISTINCT s.security_id
+        FROM opera.recon_settle_snapshot s
+        JOIN run r ON s.run_id = r.published_run_id
+        WHERE s.tenant_id = :tenant AND s.business_unit = :bu AND s.settlement_date = :settlement_date
+          AND s.security_id IS NOT NULL
+    ), h AS MATERIALIZED (
+        SELECT DISTINCT csi.tenant_id, csi.business_unit, csi.security_id,
+               CAST(:value_date AS date) AS value_date, CAST(:settlement_date AS date) AS settlement_date,
+               csi.strike, csi.strike1, csi.strike2, csi.vol1_id, csi.vol2_id, csi.maturity_date,
+               csi.derivative_type, csi.underlying1_id, csi.underlying2_id, csi.currency, pmt.invenio_product_code
+        FROM rb_sec r
+        JOIN opera.cloned_security_info_table csi
+          ON csi.tenant_id = :tenant AND csi.business_unit = :bu
+         AND csi.security_id = r.security_id AND csi.status = 'Active'
+        LEFT JOIN opera.underlying_list_table ult
+          ON ult.tenant_id = csi.tenant_id AND ult.underlying_id = csi.underlying1_id
+        LEFT JOIN opera.product_master_table pmt
+          ON pmt.tenant_id = csi.tenant_id AND pmt.invenio_product_code = ult.invenio_product_code
+    )
+    SELECT DISTINCT
+        h.security_id, sp.settlement_price, u1.settle_value AS p1_settleprice, u2.settle_value AS p2_settleprice,
+        u1.risk_free_rate, u2.risk_free_rate AS rf_rate2, u1.div_yield, u2.div_yield AS p2_div_yield,
+        sv1.settle_vol AS p1_vol, sv2.settle_vol AS p2_vol, sc.correlation AS correl_12,
+        u1.settle_value * cm.const_curr_mult_factor AS cs_asset_price,
+        fxm.fixing_date, ua.settle_value AS p1_actual_settleprice
+    FROM h
+    LEFT JOIN opera.derivative_type_call_put_id_mapping_table cpm
+      ON upper(cpm.derivative_type) = upper(h.derivative_type)
+    LEFT JOIN opera.settlement_price_table sp
+      ON sp.tenant_id = h.tenant_id AND sp.security_id = h.security_id AND sp.value_date = h.value_date AND sp.value_date = :value_date
+    LEFT JOIN opera.settlement_vol_surf_table sv1
+      ON sv1.tenant_id = h.tenant_id AND sv1.vol_id = h.vol1_id AND sv1.strike = h.strike1
+     AND sv1.value_date = h.value_date AND sv1.value_date = :value_date AND upper(sv1.call_put_id) = upper(cpm.call_put_id)
+    LEFT JOIN opera.cloned_settlement_vol_surf_table sv2
+      ON sv2.tenant_id = h.tenant_id AND sv2.vol_id = h.vol2_id AND sv2.strike = h.strike2
+     AND sv2.value_date = h.value_date AND sv2.value_date = :value_date AND upper(sv2.call_put_id) = upper(cpm.call_put_id)
+    LEFT JOIN opera.underlying_settle_value_table u1
+      ON u1.tenant_id = h.tenant_id AND u1.underlying_id = h.underlying1_id AND u1.value_date = h.value_date AND u1.value_date = :value_date
+    LEFT JOIN opera.cloned_underlying_settle_value_table u2
+      ON u2.tenant_id = h.tenant_id AND u2.underlying_id = h.underlying2_id AND u2.value_date = h.value_date AND u2.value_date = :value_date
+    LEFT JOIN opera.settlement_correl_surf_table sc
+      ON sc.tenant_id = h.tenant_id AND sc.vol_id_1 = h.vol1_id AND sc.vol_id_2 = h.vol2_id
+     AND sc.strike = h.strike AND upper(sc.call_put_flag) = upper(h.derivative_type)
+     AND sc.value_date = h.value_date AND sc.value_date = :value_date
+    LEFT JOIN opera.composwap_mapping_table cm
+      ON cm.tenant_id = h.tenant_id AND cm.product_code = h.invenio_product_code
+     AND cm.currency = h.currency AND cm.status = 'Active'
+     AND :bu IN ('CFS','CTO','GRN','ORM','OSG','RMC','ROV')
+    LEFT JOIN opera.fxoption_maturity_date_table fxm
+      ON fxm.tenant_id = h.tenant_id AND fxm.business_unit = h.business_unit
+     AND fxm.security_id = h.security_id
+     AND :bu IN ('CFS','CTO','GRN','ORM','OSG','RMC','ROV')
+    LEFT JOIN opera.underlying_actual_value_table ua
+      ON ua.tenant_id = h.tenant_id AND ua.underlying_id = h.underlying1_id
+     AND ua.value_date = h.value_date AND ua.value_date = :value_date AND :bu = 'RMC'
+  ]]></explain>
+  <expect ref="rbsiv" max-ms="30000" reason="rewrite target about 30 s (9 Dec: 220 s); FAIL today is the baseline"/>
+
+  <compress id="bundle" file="recon-slow-04-explain-rbfx-rbsiv-proposed.zip">
+    <include ref="inputs"/>
+    <include ref="rbfx"/>
+    <include ref="rbsiv"/>
+  </compress>
+</rules>
