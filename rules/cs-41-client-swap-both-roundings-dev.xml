@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Client statement: both swap MTM rounding methods side by side for one client (default BFA), for every value date held in
+     schema opera and in the backup schema opera_old_131226 (DEV). Read-only.
+       add_then_round   = round(sum(mtm_usd), 2)     (our default)
+       round_each_trade = sum(round(mtm_usd, 2))     (per-trade rounding)
+     client_trades_* export all columns of every trade, so the printed statement and any hidden attribute can be checked locally.
+     Index shape: tenant_id, business_unit lead the cache WHERE. -->
+<rules name="cs-41-client-swap-both-roundings-dev">
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="businessUnit" type="string" value="CFS"/>
+    <param name="client" type="string" value="BFA"/>
+  </parameters>
+
+  <sql id="cache_dates" db="target" timeout="300" export="full"><![CDATA[
+SELECT 'opera' AS source_schema, c.value_date, count(*) AS cache_rows,
+       count(*) FILTER (WHERE upper(split_part(c.contract_number, '_', 1)) = upper(:client)) AS client_rows
+FROM opera.helper_client_statement_report_view_cache_table c
+WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit
+GROUP BY c.value_date
+UNION ALL
+SELECT 'opera_old_131226' AS source_schema, c.value_date, count(*) AS cache_rows,
+       count(*) FILTER (WHERE upper(split_part(c.contract_number, '_', 1)) = upper(:client)) AS client_rows
+FROM opera_old_131226.helper_client_statement_report_view_cache_table c
+WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit
+GROUP BY c.value_date
+ORDER BY source_schema, value_date DESC
+  ]]></sql>
+
+  <sql id="both_methods" db="target" timeout="300" export="full"><![CDATA[
+WITH trades AS (
+SELECT 'opera' AS source_schema, c.value_date, c.contract_number, c.traded_price, c.future_price, c.active_lots,
+       coalesce(c.mtm_usd, c.mtm_usd_spot)::numeric AS mtm
+FROM opera.helper_client_statement_report_view_cache_table c
+WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit
+  AND upper(split_part(c.contract_number, '_', 1)) = upper(:client)
+  AND lower(btrim(c.derivative_type)) = 'future'
+UNION ALL
+SELECT 'opera_old_131226' AS source_schema, c.value_date, c.contract_number, c.traded_price, c.future_price, c.active_lots,
+       coalesce(c.mtm_usd, c.mtm_usd_spot)::numeric AS mtm
+FROM opera_old_131226.helper_client_statement_report_view_cache_table c
+WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit
+  AND upper(split_part(c.contract_number, '_', 1)) = upper(:client)
+  AND lower(btrim(c.derivative_type)) = 'future'
+)
+SELECT source_schema, value_date, contract_number, traded_price, future_price, count(*) AS trades, sum(active_lots) AS lots,
+       round(sum(mtm), 2) AS add_then_round, sum(round(mtm, 2)) AS round_each_trade,
+       sum(round(mtm, 2)) - round(sum(mtm), 2) AS difference,
+       count(*) FILTER (WHERE mtm = round(mtm, 2)) AS trades_already_in_cents
+FROM trades
+GROUP BY source_schema, value_date, contract_number, traded_price, future_price
+ORDER BY source_schema, value_date, contract_number, traded_price
+  ]]></sql>
+
+  <sql id="client_trades_opera" db="target" timeout="300" export="full"><![CDATA[
+SELECT c.*
+FROM opera.helper_client_statement_report_view_cache_table c
+WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit
+  AND upper(split_part(c.contract_number, '_', 1)) = upper(:client)
+  ]]></sql>
+
+  <sql id="client_trades_backup" db="target" timeout="300" export="full"><![CDATA[
+SELECT c.*
+FROM opera_old_131226.helper_client_statement_report_view_cache_table c
+WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit
+  AND upper(split_part(c.contract_number, '_', 1)) = upper(:client)
+  ]]></sql>
+
+  <sql id="rounding_setting" db="target" timeout="60" export="full"><![CDATA[
+SELECT count(*) AS rows_in_setting,
+       count(*) FILTER (WHERE upper(btrim(client_code)) = upper(:client)) AS rows_for_client
+FROM opera.client_statement_leg_rounding_table
+WHERE tenant_id = :tenant AND business_unit = :businessUnit
+  ]]></sql>
+
+  <expect ref="both_methods" rows=">=1" reason="No swap trades for this client in either schema (see cache_dates)"/>
+  <compress id="bundle" file="cs-41-client-swap-both-roundings-dev.zip">
+    <include ref="cache_dates"/>
+    <include ref="both_methods"/>
+    <include ref="client_trades_opera"/>
+    <include ref="client_trades_backup"/>
+    <include ref="rounding_setting"/>
+  </compress>
+</rules>
