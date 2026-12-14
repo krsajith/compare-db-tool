@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Client statement: export the swap trades of one value date (default 04-Dec-2026) for the rounding proof. Read-only.
+     Schema opera only, for environments without the backup schema (UAT). Index shape: tenant_id, business_unit,
+     value_date lead the cache WHERE. -->
+<rules name="cs-40-export-statement-swap-legs-opera-cfs">
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="businessUnit" type="string" value="CFS"/>
+    <param name="valueDate" type="string" value="2026-12-04"/>
+  </parameters>
+
+  <sql id="cache_dates" db="target" timeout="300" export="full"><![CDATA[
+SELECT 'opera' AS source_schema, c.value_date, count(*) AS rows
+FROM opera.helper_client_statement_report_view_cache_table c
+WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit
+GROUP BY c.value_date
+ORDER BY source_schema, value_date DESC
+  ]]></sql>
+
+  <sql id="swap_rows_opera" db="target" timeout="600" export="full"><![CDATA[
+SELECT c.*
+FROM opera.helper_client_statement_report_view_cache_table c
+WHERE c.tenant_id = :tenant AND c.business_unit = :businessUnit AND c.value_date = CAST(:valueDate AS date)
+  AND lower(btrim(c.derivative_type)) = 'future'
+  ]]></sql>
+
+  <expect ref="cache_dates" rows=">=1" reason="No cache rows in schema opera for this business unit"/>
+  <compress id="bundle" file="cs-40-export-statement-swap-legs-opera-cfs.zip">
+    <include ref="cache_dates"/>
+    <include ref="swap_rows_opera"/>
+  </compress>
+</rules>
