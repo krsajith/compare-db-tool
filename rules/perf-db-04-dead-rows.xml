@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- perf-db-04: where are the dead rows, in every schema of the database, and what stops vacuum from removing them.
+     Statistics and catalog views only, no application data is read, nothing is vacuumed (fix_sql is text to review).
+     FAIL lists: "dead_heavy" (over 10000 dead rows and over 10 percent of the live rows), "vacuum_blockers".
+     Information: "dead_all" (every table with dead rows), "by_schema".
+     Counts are the estimates of the statistics collector. Index bloat is not measured.
+     Run: perf-check.ps1 in the tool folder -->
+<rules name="perf-db-04-dead-rows">
+  <sql id="dead_all" db="target" timeout="300" export="full"><![CDATA[
+SELECT s.schemaname AS schema_name, s.relname AS table_name, s.n_live_tup AS live_rows, s.n_dead_tup AS dead_rows,
+       round(100.0 * s.n_dead_tup / nullif(s.n_live_tup + s.n_dead_tup, 0), 1) AS dead_pct,
+       coalesce(t.n_dead_tup, 0) AS toast_dead_rows,
+       s.n_tup_upd AS rows_updated, s.n_tup_hot_upd AS hot_updates, s.n_tup_del AS rows_deleted,
+       round(100.0 * c.relallvisible / nullif(c.relpages, 0), 1) AS pct_pages_all_visible,
+       greatest(s.last_vacuum, s.last_autovacuum)::text AS last_vacuumed, s.vacuum_count + s.autovacuum_count AS vacuum_runs,
+       coalesce(array_to_string(c.reloptions, ' '), '') AS table_options,
+       pg_size_pretty(pg_total_relation_size(s.relid)) AS total_size
+FROM pg_stat_user_tables s
+JOIN pg_class c ON c.oid = s.relid
+LEFT JOIN pg_stat_all_tables t ON t.relid = c.reltoastrelid
+WHERE s.n_dead_tup > 0 OR coalesce(t.n_dead_tup, 0) > 0
+ORDER BY s.n_dead_tup DESC, 1, 2
+  ]]></sql>
+  <sql id="dead_heavy" db="target" timeout="300" export="full"><![CDATA[
+SELECT s.schemaname AS schema_name, s.relname AS table_name, s.n_live_tup AS live_rows, s.n_dead_tup AS dead_rows,
+       round(100.0 * s.n_dead_tup / nullif(s.n_live_tup + s.n_dead_tup, 0), 1) AS dead_pct,
+       greatest(s.last_vacuum, s.last_autovacuum)::text AS last_vacuumed,
+       pg_size_pretty(pg_total_relation_size(s.relid)) AS total_size,
+       'VACUUM (ANALYZE) ' || quote_ident(s.schemaname) || '.' || quote_ident(s.relname) AS fix_sql
+FROM pg_stat_user_tables s
+WHERE s.n_dead_tup > 10000 AND s.n_dead_tup > 0.1 * s.n_live_tup
+ORDER BY s.n_dead_tup DESC
+  ]]></sql>
+  <sql id="by_schema" db="target" timeout="300" export="full"><![CDATA[
+SELECT schemaname AS schema_name, count(1) AS tables, count(1) FILTER (WHERE n_dead_tup > 0) AS tables_with_dead_rows,
+       sum(n_live_tup) AS live_rows, sum(n_dead_tup) AS dead_rows, pg_size_pretty(sum(pg_total_relation_size(relid))) AS total_size
+FROM pg_stat_user_tables
+GROUP BY schemaname
+ORDER BY sum(n_dead_tup) DESC
+  ]]></sql>
+  <sql id="vacuum_blockers" db="target" timeout="60" export="full"><![CDATA[
+SELECT 'old_transaction' AS kind, a.pid::text AS item, round(extract(epoch FROM clock_timestamp() - a.xact_start) / 60)::text || ' minutes' AS age,
+       coalesce(a.datname, '') || ' ' || coalesce(a.application_name, '') || ' ' || coalesce(a.state, '') AS detail
+FROM pg_stat_activity a
+WHERE a.pid <> pg_backend_pid() AND a.backend_type = 'client backend' AND clock_timestamp() - a.xact_start > interval '1 hour'
+UNION ALL
+SELECT 'prepared_transaction', gid, round(extract(epoch FROM clock_timestamp() - prepared) / 60)::text || ' minutes', database::text
+FROM pg_prepared_xacts
+UNION ALL
+SELECT 'inactive_replication_slot', slot_name::text, '', coalesce(database::text, '')
+FROM pg_replication_slots
+WHERE NOT active
+  ]]></sql>
+  <expect ref="dead_heavy" rows="0" reason="no table has a heavy pile of dead rows"/>
+  <expect ref="vacuum_blockers" rows="0" reason="nothing holds vacuum back"/>
+  <compress id="bundle" file="perf-db-04-dead-rows.zip"><include ref="dead_all"/><include ref="dead_heavy"/><include ref="by_schema"/><include ref="vacuum_blockers"/></compress>
+</rules>
