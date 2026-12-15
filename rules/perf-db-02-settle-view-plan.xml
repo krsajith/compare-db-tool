@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- perf-db-02: plan of input_security_settlement_value_view for one BU. Plan only (analyze="false"), so the view is not executed.
+     Run: perf-check.ps1 in the tool folder -->
+<rules name="perf-db-02-settle-view-plan">
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+  </parameters>
+  <explain id="settle_view_plan" db="target" analyze="false" timeout="120"><![CDATA[
+SELECT 1 FROM opera.input_security_settlement_value_view WHERE tenant_id = :tenant AND business_unit = :bu
+  ]]></explain>
+</rules>

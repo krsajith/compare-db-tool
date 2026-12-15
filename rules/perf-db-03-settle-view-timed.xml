@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- perf-db-03: real run time of input_security_settlement_value_view for one BU (EXPLAIN ANALYZE, so the SELECT is executed, read only).
+     Can be heavy on a big BU: stops after 120 seconds. Only run when asked for, with the Timed switch of perf-check.ps1 -->
+<rules name="perf-db-03-settle-view-timed">
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+  </parameters>
+  <explain id="settle_view_timed" db="target" timeout="120"><![CDATA[
+SELECT 1 FROM opera.input_security_settlement_value_view WHERE tenant_id = :tenant AND business_unit = :bu
+  ]]></explain>
+  <expect ref="settle_view_timed" max-ms="5000" reason="one BU should come back within 5 seconds"/>
+</rules>
