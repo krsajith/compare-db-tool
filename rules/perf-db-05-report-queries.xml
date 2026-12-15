@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- perf-db-05: times the main database reads of three engine reports (VaR, Traders Summary, FF Portfolio) with EXPLAIN ANALYZE.
+     Read only: the statements are executed in a read-only transaction that is rolled back, each stops after 180 seconds.
+     traders_rebuild_read: the whole settle view of one BU, as the Traders Summary rebuild of var_accounting_table reads it (engine commit de6b2e1).
+     var_series_one: one continuation series, the way VaR looked each series up before yesterday's fix, about 150 times per run.
+     var_series_prefetch: up to 150 series in one query, the way VaR reads them now (engine commit 49e8313). The series are the first ones in the table, not the real positions.
+     ff_view_read: the FF Portfolio read of helper_eod_monthend_report_view for the latest settlement date of the BU.
+     Run: perf-check.ps1 with the Timed switch -->
+<rules name="perf-db-05-report-queries">
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="bu" type="string" value="CFS"/>
+    <param name="ffBu" type="string" value="OGP"/>
+  </parameters>
+  <explain id="traders_rebuild_read" db="target" timeout="180"><![CDATA[
+SELECT 1 FROM opera.helper_settle_pricing_subportfoliovalues_view WHERE tenant_id = :tenant AND LOWER(business_unit) = LOWER(:bu)
+  ]]></explain>
+  <explain id="var_series_one" db="target" timeout="180"><![CDATA[
+SELECT settlement_date, price_change FROM opera.var_cont_price_change_table
+WHERE cont_month = (SELECT cont_month FROM opera.var_cont_price_change_table ORDER BY cont_month LIMIT 1)
+  AND settlement_date <= (SELECT settlement_date FROM opera.valuation_date_table WHERE tenant_id = :tenant AND UPPER(business_unit) = UPPER(:bu) ORDER BY value_date DESC LIMIT 1)
+ORDER BY settlement_date DESC LIMIT 260
+  ]]></explain>
+  <explain id="var_series_prefetch" db="target" timeout="180"><![CDATA[
+SELECT cont_month, settlement_date, price_change FROM (
+  SELECT cont_month, settlement_date, price_change,
+         ROW_NUMBER() OVER (PARTITION BY cont_month ORDER BY settlement_date DESC) AS rn
+  FROM opera.var_cont_price_change_table
+  WHERE cont_month = ANY(ARRAY(SELECT DISTINCT cont_month FROM opera.var_cont_price_change_table ORDER BY cont_month LIMIT 150))
+    AND settlement_date <= (SELECT settlement_date FROM opera.valuation_date_table WHERE tenant_id = :tenant AND UPPER(business_unit) = UPPER(:bu) ORDER BY value_date DESC LIMIT 1)) x
+WHERE rn <= 260 ORDER BY cont_month, settlement_date
+  ]]></explain>
+  <explain id="ff_view_read" db="target" timeout="180"><![CDATA[
+SELECT value_date, settlement_date, asset_class, acc_group, group_type, counterparty_parent, product_code, subportfolio, mkt_value_usd
+FROM opera.helper_eod_monthend_report_view
+WHERE tenant_id = :tenant AND business_unit = UPPER(:ffBu)
+  AND settlement_date = (SELECT settlement_date FROM opera.valuation_date_table WHERE tenant_id = :tenant AND UPPER(business_unit) = UPPER(:ffBu) ORDER BY value_date DESC LIMIT 1)
+  AND subportfolio NOT ILIKE 'conso%'
+  ]]></explain>
+  <expect ref="traders_rebuild_read" max-ms="30000" reason="reading one BU for the rebuild should take seconds"/>
+  <expect ref="var_series_one" max-ms="500" reason="one series lookup must be quick, it runs about 150 times"/>
+  <expect ref="var_series_prefetch" max-ms="5000" reason="the prefetch replaces 150 lookups"/>
+  <expect ref="ff_view_read" max-ms="10000" reason="the FF view read for one date"/>
+</rules>
