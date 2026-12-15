@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Regression proof for the helper_var_mult_factor_view change (branch var-mult-crd-jn-one-over-spot). Read only, no change made.
+     The proposed view differs from the deployed one only in the division branch: 1 / fx for CM CCL, CM CRD, CM JN, EG THE.
+     This rule recomputes the FULL proposed curr_mult from the raw tables (product master and FX price) for every product and
+     value date since from_date, and compares it with what the deployed view returns today.
+     Result to expect: rows differ only for products in the list that have a constant other than 1, and for no other product.
+     Prediction written before running: changed products are CM CRD and CM JN (EG THE and CM CCL have constant 1 or are not in
+     the VaR product mapping); changed rows outside the list: 0.
+     Run on dev and UAT, never on prod (reads one view over the FX price table for many dates). -->
+<rules name="var-mult-05-view-change-regression">
+
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="from_date" type="date" value="2026-11-01"/>
+  </parameters>
+
+  <sql id="identity" db="target" export="full"><![CDATA[
+    SELECT current_database() AS db_name, inet_server_addr()::text AS server_addr, current_user AS db_user, now() AS db_time
+  ]]></sql>
+
+  <sql id="by-product" db="target" timeout="600" export="full"><![CDATA[
+    WITH x AS (
+      SELECT v.invenio_product_code, v.value_date, v.curr_mult AS old_curr_mult,
+             p.curr_mult_type, p.constant_curr_mult,
+             CASE p.curr_mult_type
+                  WHEN 'multiplication' THEN p.constant_curr_mult * s.settle_value
+                  WHEN 'division'       THEN CASE WHEN lower(p.invenio_product_code) IN ('cm ccl', 'cm crd', 'cm jn', 'eg the')
+                                                  THEN 1::double precision / NULLIF(s.settle_value, 0)
+                                                  ELSE p.constant_curr_mult / NULLIF(s.settle_value, 0) END
+             END AS new_curr_mult
+      FROM opera.helper_var_mult_factor_view v
+      JOIN opera.product_master_table p
+        ON p.tenant_id = v.tenant_id AND p.invenio_product_code = v.invenio_product_code
+      JOIN opera.underlying_settle_value_table s
+        ON s.tenant_id = p.tenant_id AND lower(s.underlying_id) = lower(p.curr_mult_factor) AND s.value_date = v.value_date
+      WHERE v.tenant_id = :tenant AND v.value_date >= :from_date
+    )
+    SELECT invenio_product_code, curr_mult_type, constant_curr_mult,
+           count(*) AS row_count,
+           count(*) FILTER (WHERE abs(coalesce(old_curr_mult, 0) - coalesce(new_curr_mult, 0)) > 0.000000001) AS changed_rows,
+           min(CASE WHEN new_curr_mult <> 0 AND old_curr_mult IS NOT NULL THEN old_curr_mult / new_curr_mult END) AS min_old_over_new,
+           max(CASE WHEN new_curr_mult <> 0 AND old_curr_mult IS NOT NULL THEN old_curr_mult / new_curr_mult END) AS max_old_over_new
+    FROM x
+    GROUP BY invenio_product_code, curr_mult_type, constant_curr_mult
+    HAVING count(*) FILTER (WHERE abs(coalesce(old_curr_mult, 0) - coalesce(new_curr_mult, 0)) > 0.000000001) > 0
+    ORDER BY invenio_product_code
+  ]]></sql>
+
+  <sql id="change-totals" db="target" timeout="600" export="full"><![CDATA[
+    WITH x AS (
+      SELECT v.invenio_product_code, v.value_date, v.curr_mult AS old_curr_mult,
+             CASE p.curr_mult_type
+                  WHEN 'multiplication' THEN p.constant_curr_mult * s.settle_value
+                  WHEN 'division'       THEN CASE WHEN lower(p.invenio_product_code) IN ('cm ccl', 'cm crd', 'cm jn', 'eg the')
+                                                  THEN 1::double precision / NULLIF(s.settle_value, 0)
+                                                  ELSE p.constant_curr_mult / NULLIF(s.settle_value, 0) END
+             END AS new_curr_mult
+      FROM opera.helper_var_mult_factor_view v
+      JOIN opera.product_master_table p
+        ON p.tenant_id = v.tenant_id AND p.invenio_product_code = v.invenio_product_code
+      JOIN opera.underlying_settle_value_table s
+        ON s.tenant_id = p.tenant_id AND lower(s.underlying_id) = lower(p.curr_mult_factor) AND s.value_date = v.value_date
+      WHERE v.tenant_id = :tenant AND v.value_date >= :from_date
+    )
+    SELECT count(*) AS view_rows_checked,
+           count(DISTINCT invenio_product_code) AS products_checked,
+           count(*) FILTER (WHERE abs(coalesce(old_curr_mult, 0) - coalesce(new_curr_mult, 0)) > 0.000000001) AS changed_rows,
+           count(DISTINCT invenio_product_code) FILTER (WHERE abs(coalesce(old_curr_mult, 0) - coalesce(new_curr_mult, 0)) > 0.000000001) AS changed_products,
+           count(*) FILTER (WHERE abs(coalesce(old_curr_mult, 0) - coalesce(new_curr_mult, 0)) > 0.000000001
+                              AND lower(invenio_product_code) NOT IN ('cm ccl', 'cm crd', 'cm jn', 'eg the')) AS changed_rows_outside_list
+    FROM x
+  ]]></sql>
+
+  <expect ref="identity" rows="1" reason="connected to the target environment"/>
+  <expect ref="change-totals" column="view_rows_checked" min="1" reason="the view returns rows for the period"/>
+  <expect ref="change-totals" column="changed_rows_outside_list" equals="0" reason="no product outside the four changes"/>
+  <expect ref="change-totals" column="changed_products" max="4" reason="at most the four listed products change"/>
+  <compress id="bundle" file="var-mult-05-view-change-regression.zip">
+    <include ref="identity"/><include ref="by-product"/><include ref="change-totals"/>
+  </compress>
+</rules>
