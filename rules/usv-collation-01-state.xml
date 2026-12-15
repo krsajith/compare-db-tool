@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- usv-collation-01: state of underlying_settle_value_table.underlying_id (core PR 385, XOGA-777 / OUAT-213). Read only, catalog queries.
+     Answers: which collation does the column have, and does the planner have statistics for it?
+     Changing a column collation deletes its statistics, and the PR does not run ANALYZE. FAIL on stats_rows = run the statement in fix_sql. -->
+<rules name="usv-collation-01-state">
+  <sql id="state" db="target" timeout="60" export="full"><![CDATA[
+SELECT current_database() AS db,
+       current_setting('server_version') AS pg_version,
+       (SELECT d.datcollate FROM pg_database d WHERE d.datname = current_database()) AS database_collation,
+       coalesce(co.collname, 'default') AS column_collation,
+       c.reltuples::bigint AS est_rows,
+       (SELECT count(*) FROM pg_stats s WHERE s.schemaname = 'opera' AND s.tablename = 'underlying_settle_value_table'
+           AND s.attname = 'underlying_id') AS stats_rows,
+       (SELECT s.n_distinct FROM pg_stats s WHERE s.schemaname = 'opera' AND s.tablename = 'underlying_settle_value_table'
+           AND s.attname = 'underlying_id') AS n_distinct,
+       st.last_analyze, st.last_autoanalyze,
+       has_table_privilege(c.oid, 'SELECT') AS can_read_table,
+       'ANALYZE opera.underlying_settle_value_table' AS fix_sql
+FROM pg_class c
+JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'underlying_id'
+LEFT JOIN pg_collation co ON co.oid = a.attcollation
+LEFT JOIN pg_stat_all_tables st ON st.relid = c.oid
+WHERE c.oid = to_regclass('opera.underlying_settle_value_table')
+  ]]></sql>
+  <sql id="indexes" db="target" timeout="60" export="full"><![CDATA[
+SELECT i.indexrelid::regclass::text AS index_name, pg_size_pretty(pg_relation_size(i.indexrelid)) AS index_size,
+       i.indisvalid AS is_valid, pg_get_indexdef(i.indexrelid) AS definition
+FROM pg_index i
+WHERE i.indrelid = to_regclass('opera.underlying_settle_value_table')
+ORDER BY 1
+  ]]></sql>
+  <expect ref="state" rows="1" reason="the table and column exist"/>
+  <expect ref="state" column="stats_rows" equals="1" reason="the planner has statistics for underlying_id; if not, run fix_sql"/>
+  <compress id="bundle" file="usv-collation-01.zip"><include ref="state"/><include ref="indexes"/></compress>
+</rules>

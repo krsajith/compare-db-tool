@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- usv-collation-02: who owns the objects that core PR 385 must drop and recreate. Read only, catalog queries.
+     More than one owner = the deploy login needs membership of every owner, otherwise the changeset fails and transaction-core does not start.
+     can_drop is for the login this rule connects with, which may differ from the Liquibase login. -->
+<rules name="usv-collation-02-ownership">
+  <sql id="objects" db="target" timeout="60" export="full"><![CDATA[
+WITH RECURSIVE v(oid) AS (
+    SELECT r.ev_class
+    FROM pg_depend x JOIN pg_rewrite r ON r.oid = x.objid
+    WHERE x.classid = 'pg_rewrite'::regclass AND x.refclassid = 'pg_class'::regclass
+      AND x.refobjid = to_regclass('opera.underlying_settle_value_table')
+      AND x.refobjsubid = (SELECT a.attnum FROM pg_attribute a
+                           WHERE a.attrelid = to_regclass('opera.underlying_settle_value_table') AND a.attname = 'underlying_id')
+    UNION
+    SELECT r.ev_class
+    FROM v JOIN pg_depend x ON x.refobjid = v.oid AND x.refclassid = 'pg_class'::regclass AND x.classid = 'pg_rewrite'::regclass
+    JOIN pg_rewrite r ON r.oid = x.objid
+)
+SELECT 'table' AS kind, c.oid::regclass::text AS object_name, pg_get_userbyid(c.relowner) AS owner,
+       pg_has_role(c.relowner, 'USAGE') AS can_drop
+FROM pg_class c WHERE c.oid = to_regclass('opera.underlying_settle_value_table')
+UNION ALL
+SELECT 'view', c.oid::regclass::text, pg_get_userbyid(c.relowner), pg_has_role(c.relowner, 'USAGE')
+FROM v JOIN pg_class c ON c.oid = v.oid
+UNION
+SELECT 'function', p.oid::regprocedure::text, pg_get_userbyid(p.proowner), pg_has_role(p.proowner, 'USAGE')
+FROM v JOIN pg_class c ON c.oid = v.oid JOIN pg_type t ON t.oid = c.reltype
+JOIN pg_depend x ON x.refclassid = 'pg_type'::regclass AND x.classid = 'pg_proc'::regclass AND x.refobjid IN (t.oid, t.typarray)
+JOIN pg_proc p ON p.oid = x.objid
+ORDER BY 1, 2
+  ]]></sql>
+  <sql id="owners" db="target" timeout="60" export="full"><![CDATA[
+WITH RECURSIVE v(oid) AS (
+    SELECT r.ev_class
+    FROM pg_depend x JOIN pg_rewrite r ON r.oid = x.objid
+    WHERE x.classid = 'pg_rewrite'::regclass AND x.refclassid = 'pg_class'::regclass
+      AND x.refobjid = to_regclass('opera.underlying_settle_value_table')
+      AND x.refobjsubid = (SELECT a.attnum FROM pg_attribute a
+                           WHERE a.attrelid = to_regclass('opera.underlying_settle_value_table') AND a.attname = 'underlying_id')
+    UNION
+    SELECT r.ev_class
+    FROM v JOIN pg_depend x ON x.refobjid = v.oid AND x.refclassid = 'pg_class'::regclass AND x.classid = 'pg_rewrite'::regclass
+    JOIN pg_rewrite r ON r.oid = x.objid
+), o(owner_oid) AS (
+    SELECT c.relowner FROM pg_class c WHERE c.oid = to_regclass('opera.underlying_settle_value_table')
+    UNION ALL
+    SELECT c.relowner FROM v JOIN pg_class c ON c.oid = v.oid
+    UNION ALL
+    SELECT p.proowner FROM pg_proc p WHERE p.oid IN (
+        SELECT x.objid FROM v JOIN pg_class c ON c.oid = v.oid JOIN pg_type t ON t.oid = c.reltype
+        JOIN pg_depend x ON x.refclassid = 'pg_type'::regclass AND x.classid = 'pg_proc'::regclass AND x.refobjid IN (t.oid, t.typarray))
+)
+SELECT current_user::text AS connected_as, count(*) AS objects, count(DISTINCT owner_oid) AS distinct_owners,
+       string_agg(DISTINCT pg_get_userbyid(owner_oid)::text, ', ') AS owners,
+       count(*) FILTER (WHERE NOT pg_has_role(owner_oid, 'USAGE')) AS not_droppable_by_me
+FROM o
+  ]]></sql>
+  <expect ref="owners" column="distinct_owners" equals="1" reason="one owner for the table, its views and functions; otherwise PR 385 cannot deploy with a plain owner login"/>
+  <compress id="bundle" file="usv-collation-02.zip"><include ref="objects"/><include ref="owners"/></compress>
+</rules>

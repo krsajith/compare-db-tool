@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- usv-collation-03: does a plain ORDER BY underlying_id give the legacy order (space before letters)? Read only.
+     Uses the tenant with the most rows and its CM C ids. FAIL = the column filter still shows the wrong order on this database. -->
+<rules name="usv-collation-03-sort-order">
+  <sql id="order_check" db="target" timeout="60" export="full"><![CDATA[
+WITH t AS (
+    SELECT tenant_id FROM opera.underlying_settle_value_table WHERE tenant_id IS NOT NULL
+    GROUP BY tenant_id ORDER BY count(*) DESC, tenant_id LIMIT 1
+), ids AS (
+    SELECT DISTINCT u.tenant_id, u.underlying_id FROM opera.underlying_settle_value_table u JOIN t ON t.tenant_id = u.tenant_id
+    WHERE u.underlying_id LIKE 'CM C%'
+)
+SELECT tenant_id, underlying_id,
+       row_number() OVER (ORDER BY underlying_id) AS position_now,
+       row_number() OVER (ORDER BY underlying_id COLLATE ucs_basic) AS position_legacy
+FROM ids
+ORDER BY position_legacy
+  ]]></sql>
+  <sql id="order_summary" db="target" timeout="60" export="full"><![CDATA[
+WITH t AS (
+    SELECT tenant_id FROM opera.underlying_settle_value_table WHERE tenant_id IS NOT NULL
+    GROUP BY tenant_id ORDER BY count(*) DESC, tenant_id LIMIT 1
+), ids AS (
+    SELECT DISTINCT u.underlying_id FROM opera.underlying_settle_value_table u JOIN t ON t.tenant_id = u.tenant_id
+    WHERE u.underlying_id LIKE 'CM C%'
+), p AS (
+    SELECT row_number() OVER (ORDER BY underlying_id) AS position_now,
+           row_number() OVER (ORDER BY underlying_id COLLATE ucs_basic) AS position_legacy
+    FROM ids
+)
+SELECT count(*) AS ids_checked, count(*) FILTER (WHERE position_now <> position_legacy) AS out_of_place FROM p
+  ]]></sql>
+  <expect ref="order_check" rows=">=2" reason="there are CM C ids to compare; with fewer the check proves nothing"/>
+  <expect ref="order_summary" column="out_of_place" equals="0" reason="the plain order equals the legacy order"/>
+  <compress id="bundle" file="usv-collation-03.zip"><include ref="order_check"/><include ref="order_summary"/></compress>
+</rules>

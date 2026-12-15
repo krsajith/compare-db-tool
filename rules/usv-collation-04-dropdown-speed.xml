@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- usv-collation-04: is sorting in the query fast enough for the Underlying Id column filter, without changing the column (core PR 385)? Read only.
+     Runs the filter query of ColumnFilterOptionService as it is now (now_*) and with COLLATE ucs_basic (collate_*), for the tenant with the most rows.
+     collate_* under max-ms = the query-side fix is enough and needs no index. warm_up only fills the cache, ignore its time.
+     On a database where the column is already ucs_basic (oga-dev) collate_* can use the index, so judge on UAT or prod. -->
+<rules name="usv-collation-04-dropdown-speed">
+  <parameters>
+    <param name="cursor" type="string" value="CM C  Z29"/>
+    <param name="search" type="string" value="%cm c%"/>
+  </parameters>
+  <sql id="pick" db="target" timeout="60" export="full"><![CDATA[
+SELECT tenant_id, count(*) AS tenant_rows, count(DISTINCT underlying_id) AS distinct_ids
+FROM opera.underlying_settle_value_table WHERE tenant_id IS NOT NULL
+GROUP BY tenant_id ORDER BY count(*) DESC, tenant_id LIMIT 1
+  ]]></sql>
+  <explain id="warm_up" db="target" uses="t=pick" timeout="60"><![CDATA[
+SELECT DISTINCT underlying_id AS underlying_id
+FROM opera.underlying_settle_value_table
+WHERE tenant_id = :t.tenant_id AND underlying_id IS NOT NULL AND underlying_id <> ''
+ORDER BY 1
+LIMIT 101
+  ]]></explain>
+  <explain id="now_first_page" db="target" uses="t=pick" timeout="60"><![CDATA[
+SELECT DISTINCT underlying_id AS underlying_id
+FROM opera.underlying_settle_value_table
+WHERE tenant_id = :t.tenant_id AND underlying_id IS NOT NULL AND underlying_id <> ''
+ORDER BY 1
+LIMIT 101
+  ]]></explain>
+  <explain id="now_next_page" db="target" uses="t=pick" timeout="60"><![CDATA[
+SELECT DISTINCT underlying_id AS underlying_id
+FROM opera.underlying_settle_value_table
+WHERE tenant_id = :t.tenant_id AND underlying_id IS NOT NULL AND underlying_id <> ''
+  AND underlying_id > :cursor
+ORDER BY 1
+LIMIT 101
+  ]]></explain>
+  <explain id="collate_first_page" db="target" uses="t=pick" timeout="60"><![CDATA[
+SELECT DISTINCT underlying_id COLLATE ucs_basic AS underlying_id
+FROM opera.underlying_settle_value_table
+WHERE tenant_id = :t.tenant_id AND underlying_id IS NOT NULL AND underlying_id <> ''
+ORDER BY 1
+LIMIT 101
+  ]]></explain>
+  <explain id="collate_next_page" db="target" uses="t=pick" timeout="60"><![CDATA[
+SELECT DISTINCT underlying_id COLLATE ucs_basic AS underlying_id
+FROM opera.underlying_settle_value_table
+WHERE tenant_id = :t.tenant_id AND underlying_id IS NOT NULL AND underlying_id <> ''
+  AND underlying_id COLLATE ucs_basic > :cursor
+ORDER BY 1
+LIMIT 101
+  ]]></explain>
+  <explain id="collate_search" db="target" uses="t=pick" timeout="60"><![CDATA[
+SELECT DISTINCT underlying_id COLLATE ucs_basic AS underlying_id
+FROM opera.underlying_settle_value_table
+WHERE tenant_id = :t.tenant_id AND underlying_id IS NOT NULL AND underlying_id <> ''
+  AND lower(underlying_id) LIKE :search
+ORDER BY 1
+LIMIT 101
+  ]]></explain>
+  <expect ref="pick" rows="1" reason="a tenant with data was found"/>
+  <expect ref="collate_first_page" max-ms="200" reason="quick enough for a dropdown"/>
+  <expect ref="collate_next_page" max-ms="200" reason="quick enough for a dropdown"/>
+  <expect ref="collate_search" max-ms="200" reason="quick enough for a dropdown"/>
+  <compress id="bundle" file="usv-collation-04.zip"><include ref="pick"/><include ref="warm_up"/><include ref="now_first_page"/><include ref="now_next_page"/><include ref="collate_first_page"/><include ref="collate_next_page"/><include ref="collate_search"/></compress>
+</rules>
