@@ -3,11 +3,13 @@
 #   .\var-mult-run-all.ps1                      dev and UAT, rules 03 04 05
 #   .\var-mult-run-all.ps1 -Env postgres-dev    one environment only
 #   .\var-mult-run-all.ps1 -IncludeLegacy       also var-mult-02 (stored legacy table vs new view, vd 2026-12-11)
+#   .\var-mult-run-all.ps1 -Only 03          only the rule whose name contains 03 (any text works)
 #   .\var-mult-run-all.ps1 -ValidateOnly        offline syntax check, no database connection
 param(
     [string[]]$Env = @('postgres-dev', 'postgres-uat'),
     [string]$ValueDate = '2026-11-06',
     [string]$FromDate = '2026-11-01',
+    [string[]]$Only = @(),
     [switch]$IncludeLegacy,
     [switch]$ValidateOnly
 )
@@ -28,6 +30,7 @@ if ($IncludeLegacy) {
     $rules += @{ Name = 'var-mult-02-stored-table-vs-new'; Args = @('--param', 'vd=2026-12-11', '--param', 'from_date=2026-12-01') }
 }
 
+if ($Only.Count -gt 0) { $rules = @($rules | Where-Object { $n = $_.Name; ($Only | Where-Object { $n -like ('*' + $_ + '*') }).Count -gt 0 }) }
 $log = @()
 foreach ($envName in $Env) {
     foreach ($rule in $rules) {
