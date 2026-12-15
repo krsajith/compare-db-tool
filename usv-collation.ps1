@@ -1,4 +1,4 @@
-# Checks for core PR 385 (underlying_settle_value_table.underlying_id collation): state and statistics, ownership, sort order, dropdown speed. Read only.
+# Checks for core PRs 385 and 386 (text sort order): state, ownership, sort order, dropdown speed, effect on all text filters. Read only.
 #   .\usv-collation.ps1                                                 dev and UAT
 #   .\usv-collation.ps1 -Envs postgres-dev,postgres-uat,postgres-prod   all three (asks you to type the production name first)
 #   .\usv-collation.ps1 -Envs postgres-prod                             production only
@@ -13,13 +13,13 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 
-$rules = @(Get-ChildItem -Path 'rules\usv-collation-0[1-4]-*.xml' -File | Sort-Object Name)
-if ($rules.Count -ne 4) { throw "Expected 4 usv-collation rules, found $($rules.Count). Run git pull." }
+$rules = @(Get-ChildItem -Path 'rules\usv-collation-0[1-5]-*.xml' -File | Sort-Object Name)
+if ($rules.Count -ne 5) { throw "Expected 5 usv-collation rules, found $($rules.Count). Run git pull." }
 
 # Production needs its name typed, before anything starts.
 if (-not $DryRun) {
     foreach ($envName in @($Envs | Where-Object { $_ -match 'prod' })) {
-        $typed = Read-Host "PRODUCTION: 4 read-only rules will run on $envName. Type $envName to continue"
+        $typed = Read-Host "PRODUCTION: 5 read-only rules will run on $envName. Type $envName to continue"
         if ($typed -cne $envName) { throw "Not confirmed. Nothing was run." }
     }
 }
