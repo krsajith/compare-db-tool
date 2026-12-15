@@ -74,10 +74,22 @@
     ORDER BY value_date
   ]]></sql>
 
+  <!-- post deploy check (view v4 applied): the definition holds the exception and the four products equal legacy -->
+  <sql id="view-check" db="target" export="full"><![CDATA[
+    SELECT pg_get_viewdef('opera.helper_var_mult_factor_view'::regclass) LIKE '%cm crd%' AS has_exception,
+           (SELECT count(*) FROM opera.helper_var_mult_factor_view
+             WHERE value_date = :vd AND invenio_product_code IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE')) AS listed_rows,
+           (SELECT count(*) FROM opera.helper_var_mult_factor_view WHERE value_date = :vd) AS all_rows
+  ]]></sql>
+
   <expect ref="identity" rows="1" reason="connected to the target environment"/>
+  <expect ref="view-check" column="has_exception" equals="t" reason="the deployed view definition has the one over spot exception"/>
+  <expect ref="view-check" column="listed_rows" min="3" reason="CM CRD, CM JN and EG THE have rows on the value date, so the comparison below is not empty"/>
+  <expect ref="view-check" column="all_rows" min="120" reason="the view returns a full set of products for the value date"/>
+  <expect ref="listed" different="0" only-source="0" only-target="0" reason="after the change CM CRD, CM JN and EG THE equal the stored legacy value"/>
   <expect ref="legacy-history" rows="&gt;=1" reason="legacy stores rows for the exception products"/>
   <expect ref="other" different="0" only-source="0" only-target="0" reason="every product outside the exception list has the same multiplier"/>
   <compress id="bundle" file="var-mult-02-stored-table-vs-new.zip">
-    <include ref="identity"/><include ref="listed"/><include ref="other"/><include ref="legacy-history"/><include ref="legacy-rows-per-date"/>
+    <include ref="identity"/><include ref="view-check"/><include ref="listed"/><include ref="other"/><include ref="legacy-history"/><include ref="legacy-rows-per-date"/>
   </compress>
 </rules>
