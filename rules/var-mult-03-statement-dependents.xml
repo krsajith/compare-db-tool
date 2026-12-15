@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Impact check before changing opera.helper_var_mult_factor_view for CM CCL, CM CRD, CM JN, EG THE (one over spot).
+     The client statement refresh reads curr_mult from this view and multiplies mtm by it. Read only.
+     Questions:
+       1. which business units hold these four products in the new statement cache (rows per business unit and value date)
+       2. for CFS, do legacy and new differ on exactly these trades today (legacy statements read curr_mult_view with the
+          same four product exception), so that the view change moves the statement towards legacy
+     Prediction written before running: if CFS holds any of the four products, new curr_mult is the legacy value times the
+     constant for those trades and mtm values differ by that factor; if CFS holds none, the compare has 0 matched rows.
+     Run with target environment postgres-dev or postgres-uat. -->
+<rules name="var-mult-03-statement-dependents">
+
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="valueDate" type="date" value="2026-11-06"/>
+    <param name="from_date" type="date" value="2026-11-01"/>
+  </parameters>
+
+  <sql id="identity" db="target" export="full"><![CDATA[
+    SELECT current_database() AS db_name, inet_server_addr()::text AS server_addr, current_user AS db_user, now() AS db_time
+  ]]></sql>
+
+  <sql id="new-bu-spread" db="target" export="full"><![CDATA[
+    SELECT business_unit, product_code, value_date, count(*) AS row_count,
+           min(curr_mult) AS min_curr_mult, max(curr_mult) AS max_curr_mult
+    FROM opera.helper_client_statement_report_view_cache_table
+    WHERE tenant_id = :tenant AND value_date >= :from_date
+      AND product_code IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE')
+    GROUP BY business_unit, product_code, value_date
+    ORDER BY business_unit, product_code, value_date
+  ]]></sql>
+
+  <sql id="legacy-cfs" db="mysql-oprdb02" export="none"><![CDATA[
+    SELECT trade_id, product_code, curr_mult, mult_factor, nc_factor, fx_nc_factor, mtm_nc, mtm_usd, mkt_value_usd
+    FROM dbsystemuat.helper_client_statement_report_view_cache_table_cfs
+    WHERE value_date = :valueDate AND product_code IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE')
+  ]]></sql>
+
+  <sql id="new-cfs" db="target" export="none"><![CDATA[
+    SELECT trade_id, product_code, curr_mult, mult_factor, nc_factor, fx_nc_factor, mtm_nc, mtm_usd, mkt_value_usd
+    FROM opera.helper_client_statement_report_view_cache_table
+    WHERE tenant_id = :tenant AND business_unit = 'CFS' AND value_date = :valueDate
+      AND product_code IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE')
+  ]]></sql>
+
+  <compare id="cfs" source="legacy-cfs" target="new-cfs" export="full">
+    <key columns="trade_id"/>
+    <column name="curr_mult" absTol="0.0000001"/>
+    <column name="mult_factor" absTol="0.000001"/>
+    <column name="nc_factor" absTol="0.000001"/>
+    <column name="fx_nc_factor" absTol="0.000001"/>
+    <column name="mtm_nc" absTol="0.005"/>
+    <column name="mtm_usd" absTol="0.005"/>
+    <column name="mkt_value_usd" absTol="0.005"/>
+    <breakdown columns="product_code" top="10"/>
+  </compare>
+
+  <expect ref="identity" rows="1" reason="connected to the target environment"/>
+  <compress id="bundle" file="var-mult-03-statement-dependents.zip">
+    <include ref="identity"/><include ref="new-bu-spread"/><include ref="cfs"/>
+  </compress>
+</rules>
