@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- VaR currency multiplier, second step after var-mult-01. Read only.
+     var-mult-01 proved: live legacy curr_mult_view lists CM CCL, CM CRD, CM JN, EG THE as one over spot; the product master is equal.
+     Its two multiplier queries failed on legacy with Prepared statement needs to be re-prepared (a view was read).
+     This rule reads the stored legacy table curr_mult_table directly (no view) and answers:
+       1. for the value date, which stored legacy values differ from the new view, and are they only the exception products
+       2. how the stored legacy value for the four products moved over the last days (one over spot every day, or does it flip
+          to constant over spot depending on which business unit wrote the table last)
+     Prediction written before running: other products equal; CM CRD stored 0.1744 and new 2.9070 on the value date. -->
+<rules name="var-mult-02-stored-table-vs-new">
+
+  <parameters>
+    <param name="vd" type="date" value="2026-12-14"/>
+    <param name="from_date" type="date" value="2026-11-15"/>
+  </parameters>
+
+  <sql id="identity" db="target" export="full"><![CDATA[
+    SELECT current_database() AS db_name, inet_server_addr()::text AS server_addr, inet_server_port() AS port,
+           current_user AS db_user, now() AS db_time
+  ]]></sql>
+
+  <sql id="legacy-listed" db="mysql-oprdb02" export="none"><![CDATA[
+    SELECT invenio_product_code, value_date, curr_mult
+    FROM dbsystemuat.curr_mult_table
+    WHERE value_date = :vd AND invenio_product_code IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE')
+  ]]></sql>
+
+  <sql id="target-listed" db="target" export="none"><![CDATA[
+    SELECT invenio_product_code, value_date, curr_mult
+    FROM opera.helper_var_mult_factor_view
+    WHERE value_date = :vd AND invenio_product_code IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE')
+  ]]></sql>
+
+  <compare id="listed" source="legacy-listed" target="target-listed" export="full">
+    <key columns="invenio_product_code,value_date"/>
+    <column name="curr_mult" absTol="0.0000001"/>
+  </compare>
+
+  <sql id="legacy-other" db="mysql-oprdb02" export="none"><![CDATA[
+    SELECT invenio_product_code, value_date, curr_mult
+    FROM dbsystemuat.curr_mult_table
+    WHERE value_date = :vd AND invenio_product_code NOT IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE')
+  ]]></sql>
+
+  <sql id="target-other" db="target" export="none"><![CDATA[
+    SELECT invenio_product_code, value_date, curr_mult
+    FROM opera.helper_var_mult_factor_view
+    WHERE value_date = :vd AND invenio_product_code NOT IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE')
+  ]]></sql>
+
+  <compare id="other" source="legacy-other" target="target-other" export="full">
+    <key columns="invenio_product_code,value_date"/>
+    <column name="curr_mult" absTol="0.0000001"/>
+  </compare>
+
+  <!-- stored legacy history of the four products, with the spot so that constant over spot and one over spot can be told apart -->
+  <sql id="legacy-history" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT c.invenio_product_code, c.value_date, c.curr_mult, p.constant_curr_mult,
+           s.settle_value AS spot,
+           c.curr_mult * s.settle_value AS curr_mult_times_spot
+    FROM dbsystemuat.curr_mult_table c
+    JOIN dbsystemuat.product_master_table p ON p.invenio_product_code = c.invenio_product_code
+    LEFT JOIN dbsystemuat.underlying_settle_value_table s
+           ON s.underlying_id = p.curr_mult_factor AND s.value_date = c.value_date
+    WHERE c.invenio_product_code IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE') AND c.value_date >= :from_date
+    ORDER BY c.invenio_product_code, c.value_date
+  ]]></sql>
+
+  <sql id="legacy-rows-per-date" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT value_date, count(*) AS row_count
+    FROM dbsystemuat.curr_mult_table
+    WHERE value_date >= :from_date
+    GROUP BY value_date
+    ORDER BY value_date
+  ]]></sql>
+
+  <expect ref="identity" rows="1" reason="connected to the target environment"/>
+  <expect ref="legacy-history" rows="&gt;=1" reason="legacy stores rows for the exception products"/>
+  <expect ref="other" different="0" only-source="0" only-target="0" reason="every product outside the exception list has the same multiplier"/>
+  <compress id="bundle" file="var-mult-02-stored-table-vs-new.zip">
+    <include ref="identity"/><include ref="listed"/><include ref="other"/><include ref="legacy-history"/><include ref="legacy-rows-per-date"/>
+  </compress>
+</rules>
