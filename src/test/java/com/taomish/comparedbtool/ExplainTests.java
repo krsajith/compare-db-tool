@@ -241,4 +241,34 @@ class ExplainTests {
         assertThatThrownBy(() -> rules("<explain id=\"p\" db=\"test\" monitor=\"true\" analyze=\"false\">SELECT 1 AS a</explain>")).hasMessageContaining("needs analyze");
         assertThatThrownBy(() -> rules("<explain id=\"p\" db=\"test\" monitor=\"true\" monitor-ms=\"10\">SELECT 1 AS a</explain>")).hasMessageContaining("monitor-ms must be between");
     }
+
+    @Test void rowsThatMultiplyAndWorkThatRepeatsAreFoundInThePlan() {
+        var r = ExplainRunner.parse("plan", true, ANALYZED);
+        // the root returns 700 rows; the sequential scan is a table scan and is not counted as the widest point; the nested loop itself is the widest non-scan node (700)
+        assertThat(r.rowsReturned()).isEqualTo(700.0);
+        assertThat(r.repeated()).extracting(ExplainRunner.Node::relation).containsExactly("latest_active_lot", "cloned_deal_ticket_table");
+        assertThat(ExplainRunner.markdown(rule(), r, 5)).contains("## Where rows multiply or work repeats").contains("Repeated work")
+            .contains("| Seq Scan on latest_active_lot | 5000 | 8500 |").contains("93%");
+        String fan = """
+            [{"Plan": {"Node Type": "Unique", "Plan Rows": 10, "Actual Rows": 100, "Actual Loops": 1, "Actual Total Time": 900.0,
+               "Plans": [{"Node Type": "Hash Join", "Plan Rows": 10, "Actual Rows": 400000, "Actual Loops": 3, "Actual Total Time": 800.0,
+                 "Plans": [{"Node Type": "Seq Scan", "Relation Name": "big", "Plan Rows": 9000000, "Actual Rows": 9000000, "Actual Loops": 1, "Actual Total Time": 300.0}]}]},
+              "Planning Time": 1.0, "Execution Time": 900.0}]""";
+        var f = ExplainRunner.parse("fan", true, fan);
+        assertThat(f.widest().type()).isEqualTo("Hash Join");
+        assertThat(f.multiplication()).isEqualTo(12000.0);
+        assertThat(f.headline()).contains("rows multiply: up to 1200000 rows through Hash Join for 100 returned (12000x)");
+        assertThat(ExplainRunner.markdown(rule(), f, 1)).contains("**Row flow.**").contains("Count the rows after each join");
+        var quiet = ExplainRunner.parse("q", false, PLAN_ONLY);
+        assertThat(quiet.widest()).isNull();
+        assertThat(quiet.multiplication()).isEqualTo(1.0);
+        assertThat(quiet.repeated()).isEmpty();
+        assertThat(quiet.headline()).doesNotContain("rows multiply");
+    }
+
+    private static Rules.Explain rule() {
+        var e = new Rules.Explain();
+        e.id = "plan"; e.db = "test";
+        return e;
+    }
 }

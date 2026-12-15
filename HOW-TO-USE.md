@@ -63,6 +63,9 @@ It can also restore rows from a backup table (always preview first) and move rep
 | Browse, re-run and confirm risky runs interactively | menu (`.\compare.ps1` with no arguments) | 6.11 |
 | Bundle selected outputs for sending | `<compress>` | 5.8 |
 | Why is a statement slow? Plan, time, sequential scans, bad estimates (PostgreSQL) | `<explain>` | 6.5b |
+| What was the database doing while it ran? Waits, locks, other sessions, temp files | `<explain monitor="true">` | 6.5b |
+| A report or query is slow: which step first, in which order | the diagnosis playbook, `perf-check.ps1` | 6.5c |
+| Where do rows multiply? Where does work repeat per row? | explain headline "rows multiply" and "repeated N times", funnel | 6.5b, 6.5c |
 
 ---
 
@@ -397,8 +400,71 @@ A funnel is an ordered list of stages; each stage is a pair of queries returning
 - PostgreSQL only; a production datasource needs `--allow-prod`. `--check` plans the statement (it skips temp-table statements) and says whether the run will execute it.
 - `generic="true"` plans the statement as a prepared statement with `plan_cache_mode=force_generic_plan`: the plan the application gets after its fifth execution on one connection (pgjdbc `prepareThreshold`), when the planner no longer knows the bound values. Without it the plan is made for the values you bind. PostgreSQL only; it can be combined with `analyze`.
 - Expectations: `max-ms`, `no-seq-scan="table1, table2"` (or `*`), `max-estimate-error="100"`. With `analyze="false"` the first and last fail with a reason (nothing was executed).
+- The headline and `SUMMARY.md` also flag **rows that multiply** (rows through the widest join against rows returned, 3x or more: a join fan-out thrown away by DISTINCT, GROUP BY or LIMIT) and **repeated work** (a node run 1000 or more times: a lookup per row). See 6.5c for what to do about each.
 - `monitor="true"` (PostgreSQL, needs `analyze="true"`) records the load on the database while the statement runs. A second read-only connection samples every `monitor-ms` (default 1000, 100 to 60000): what the statement and its parallel workers wait for (`CPU (running)`, `IO:DataFileRead`, `Lock:*`, `LWLock:*`, `IPC:*`), how many other client sessions are active or waiting for a lock, how many sessions this account cannot see into, who held the lock when the statement waited, and the database-wide change in blocks read and hit, temp files, deadlocks and commits. It adds a section to `SUMMARY.md`, a line to the headline and `monitor.csv`. A statement shorter than `monitor-ms` gets no sample (the report says so). Counters are database-wide: other sessions are included. It only reads statistics views and never fails the explain. Example: `<explain id="probe" db="target" timeout="180" monitor="true" monitor-ms="500">`.
 - Output `<id>/SUMMARY.md`, `plan.txt` (the tree), `plan.json` (raw). A function call shows as one node: explain the statements inside it one by one.
+
+### 6.5c Slow report or query: the diagnosis playbook (PostgreSQL)
+Work top to bottom; stop at the first step that explains the symptom. Every step is a rule we already have. Never guess a cause: each step prints a number.
+
+| Step | Question | Tool | What a bad answer looks like |
+|---|---|---|---|
+| 0 | Slow for whom, since when, which environment, which tenant and BU? Is it slow for all BUs or the biggest one? | the person who reported it; engine log lines (`_lap` step times) | no date or no BU: ask before measuring |
+| 1 | Can we even see the problem? Can this account see other sessions? | `rules/perf-db-01-stats-and-activity.xml` query `visibility` | `hidden_sessions` above 0: every "nothing is running" answer is unreliable |
+| 2 | Is the database healthy? Stale statistics, dead rows, long transactions that block vacuum, invalid indexes, bad settings (`random_page_cost`, `work_mem`) | `perf-db-01`, `perf-db-04`, `uatv-04`, `uatv-08` | `stale` or `dead_heavy` rows, `vacuum_blockers` rows, `settings_bad` rows |
+| 3 | Is something else running right now (a refresh, a load, another report)? | `perf-db-01` `activity` and `long_running`, run while the report is slow | an idle-in-transaction session that is hours old; two heavy statements at once |
+| 4 | Which statement is slow, with the application's own SQL? Copy the SQL from the engine code: same tenant and BU predicates (`tenant_id` first, `LOWER(business_unit)` if the code does that), real values, `generic="true"` | `<explain analyze="true" monitor="true">`; `rules/perf-db-05-report-queries.xml` for VaR, Traders Summary, FF Portfolio | a `max-ms` expectation fails; or the query was only tested with a different BU or without tenant |
+| 5 | Why is it slow? Read the explain headline in this order: sequential scans, rows that multiply, repeated work, estimate error, temp files | `SUMMARY.md` of the explain | see the table below |
+| 6 | Is it the query or the load around it? Wait events of the statement and the other sessions while it ran | `monitor="true"`: `monitor.csv` and the monitor section | mostly `IO:DataFileRead` = cold data or missing index; `Lock:*` = a blocker is named; `CPU` with many other active sessions = contention |
+| 7 | Where do rows multiply? Count rows after each join, with distinct keys beside it | the explain "Row flow" section first; then `<funnel mode="chain">` or `python tools/lineage.py funnel FILE` | `count(*)` rises while the distinct key count stays flat: the join fans out; a DISTINCT or GROUP BY then removes the copies |
+| 8 | Is it one statement or thousands? | explain "Repeated work": a node run 1000+ times; engine logs; `pg_stat_statements` (not installed on dev or UAT yet) | one lookup per row (the N+1 pattern): VaR series, row-by-row inserts in FF Portfolio |
+| 9 | Did the fix change the answer? | compare old and new output with `<compare>` and `<expect>` before accepting any speed-up | a faster query with different rows is a bug |
+
+Reading the explain headline:
+
+| Headline says | Meaning | Usual fix |
+|---|---|---|
+| `N sequential scans (table)` on a big table | no usable index, or the planner chose not to | an index that starts with `tenant_id` and the filter column; check the WHERE matches the index (LOWER(), casts, OR) |
+| `rows multiply: up to A rows through X for B returned (Nx)` | joins on a non-unique key, then DISTINCT, GROUP BY or LIMIT | aggregate or de-duplicate one side before the join; add the missing join column |
+| `repeated N times: node` | a lookup per row of the parent | one set query (`= ANY(array)`, a join), a prefetch, or a batch insert |
+| `worst row estimate off by Nx` | statistics wrong, or correlated columns | `ANALYZE`; extended statistics; rewrite so the planner can estimate |
+| temp files in the monitor counters | `work_mem` too small for a sort or hash | raise `work_mem` for the session or reduce the rows earlier |
+| `IO:DataFileRead` dominates | data not in memory | the first run is cold: run twice; a missing index makes it worse |
+| `Lock:*` and a blocker table | another session holds a lock | find that session; never run reports during a load |
+| plan fine in explain but slow in the app | the application uses a generic plan (prepared statement) or a different statement | `generic="true"`; copy the exact SQL from the engine |
+
+Rules we follow, learned the hard way:
+1. **Test the real request.** Same SQL text, tenant, BU, date and generic-plan setting as the application. A query tested with another shape proves nothing.
+2. **Run the biggest BU (CFS) and one small one.** Small BUs hide fan-out and scan problems.
+3. **Measure three times and read the median.** The first run is cold. One run is an anecdote.
+4. **Do not touch production.** Dev and UAT only; `perf-check.ps1` refuses production names. Prod has 25 to 45 M row tables: no full scans or bulk updates in default steps.
+5. **Check health before blaming SQL.** Statistics, dead rows and settings take one rule to rule out (`perf-check.ps1`).
+6. **No post-load UPDATE on big tables.** Set the value in the load SELECT (`is_latest_version` is computed with `ROW_NUMBER()` in the loader). An UPDATE of 25 M rows never finishes and leaves dead rows. After a load run `ANALYZE` (done by `23_build_after_cutover.sql`) and, for heavily changed tables, `VACUUM (ANALYZE)` outside a function.
+7. **Never rewrite a view from a guess.** Prove the fan-out with the funnel and the explain, and prove equal output before and after (the settlement view `_v2` went from 1986 ms to 260 ms locally only after the join fan-out was proven).
+8. **A fix is done when a rule proves it.** Put the time limit in `<expect max-ms>` and keep the rule for the next release.
+
+Commands (run from `D:\taomish\compare-db-tool`; dev and UAT only):
+```powershell
+# health, activity, dead rows, settings (about a minute)
+.\perf-check.ps1 -Envs postgres-dev,postgres-uat -Bu CFS
+# plus timed explains of the settlement view and the three reports, each with the load monitor
+.\perf-check.ps1 -Envs postgres-dev,postgres-uat -Bu CFS -FfBu OGP -Timed
+# dead rows only
+.\perf-check.ps1 -Envs postgres-dev,postgres-uat -DeadOnly
+# list what would run, change nothing
+.\perf-check.ps1 -Envs postgres-dev -DryRun
+```
+Run it **while the report is slow**: the activity and monitor sections are only useful then.
+
+Books that explain why these steps work (from memory; check current editions):
+- *Designing Data-Intensive Applications*, Kleppmann: indexes and their write cost, latency percentiles, derived data and caches (our cache tables), batch against per-item processing.
+- *Systems Performance*, Gregg: the USE method (utilisation, saturation, errors per resource) and latency analysis; the base of the monitor wait-event table.
+- *PostgreSQL 14 Internals*, Rogov (free PDF): MVCC, vacuum and dead rows, the planner, buffers and locks.
+- *SQL Performance Explained*, Winand (use-the-index-luke.com): when an index is used, and why `LOWER(col)` defeats it.
+- *PostgreSQL Query Optimization*, Dombrovskaya and others: reading plans, join order, fan-out and rewriting.
+- *Release It!*, Nygard: timeouts, bulkheads and failing fast; relevant to the 120 s report timeout.
+- *Database Internals*, Petrov: storage engines and B-trees.
+- *The Every Computer Performance Book*, Wescott: measuring and queueing, for the many-users-at-once test.
 
 ### 6.6 Use one query's result in another (chaining, drill-down, batching)
 A query declares its inputs with `uses`; the SQL refers to them by alias. Values are always bound parameters.
@@ -726,6 +792,9 @@ Cheapest investigation order: `--check` -> `--export none` -> read `SUMMARY.md` 
 | Exit 2 and `PARTIAL` | `--limit` or `maxRows` reached | rerun without the cap; do not compare partial data |
 | A comparison fails `Column X is missing` | a compared column exists on one side only | alias it in SQL, map it with `source=`/`target=`, or `ignore` it |
 | Queries are slow | large export or heavy SQL | `--check` shows the planner estimate; narrow the filter; `--export none` |
+| Monitor says `no sample taken` | the statement ran shorter than `monitor-ms` | lower `monitor-ms` (minimum 100) or accept that it is fast |
+| Monitor shows hidden sessions | the database account cannot see other users sessions | ask for the `pg_monitor` role; until then other-session numbers are a minimum |
+| Query fast in the tool, slow in the report | different SQL, tenant or BU, or the app uses a generic plan | copy the engine SQL exactly; `generic="true"` |
 | Menu does not open | not a terminal | use `--menu` for numbered prompts, or run with arguments |
 
 ---

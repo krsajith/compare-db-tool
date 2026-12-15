@@ -18,6 +18,11 @@ final class ExplainRunner {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     /** Nodes that expect and return fewer rows than this are ignored when the estimate error is measured (a 1 against a 3 is noise). */
     static final double ERROR_FLOOR_ROWS = 100;
+    /** A node that runs this many times is reported as repeated work. */
+    static final double LOOP_FLOOR = 1000;
+    /** Multiplication below this is not reported. */
+    static final double MULTIPLICATION_FLOOR = 3;
+    private static final Set<String> TABLE_SCANS = Set.of("Seq Scan", "Index Scan", "Index Only Scan", "Bitmap Heap Scan", "Bitmap Index Scan", "Tid Scan", "Sample Scan");
 
     /** One plan node. Times are in ms; totalMs and exclusiveMs already include the loops. actualRows is per loop; NaN when nothing was executed. */
     record Node(int depth, String type, String relation, String index, double estRows, double actualRows, double loops,
@@ -47,6 +52,24 @@ final class ExplainRunner {
             return nodes.stream().filter(n -> n.error() >= 10).sorted(Comparator.comparingDouble(Node::error).reversed()).limit(5).toList();
         }
         double worstError() { return analyze ? nodes.stream().mapToDouble(Node::error).max().orElse(1) : Double.NaN; }
+        /** Rows the statement returned (the root node). NaN when nothing was executed. */
+        double rowsReturned() { return analyze && !nodes.isEmpty() ? nodes.getFirst().actualRows() * nodes.getFirst().loops() : Double.NaN; }
+        /** The node, not a table or index scan, through which the most rows flowed (rows of all loops); null when nothing was executed. */
+        Node widest() {
+            if (!analyze) return null;
+            return nodes.stream().skip(1).filter(x -> !TABLE_SCANS.contains(x.type())).max(Comparator.comparingDouble(x -> x.actualRows() * x.loops())).orElse(null);
+        }
+        /** Rows at the widest point divided by rows returned: how many times over the joins multiply rows that a DISTINCT, GROUP BY or LIMIT then throws away. 1 or less = no multiplication. */
+        double multiplication() {
+            Node w = widest();
+            double out = rowsReturned();
+            return w == null || Double.isNaN(out) ? 1 : w.actualRows() * w.loops() / Math.max(out, 1);
+        }
+        /** Nodes that run at least {@link #LOOP_FLOOR} times (a lookup per row: the N+1 pattern), the most expensive first. */
+        List<Node> repeated() {
+            if (!analyze) return List.of();
+            return nodes.stream().filter(x -> x.loops() >= LOOP_FLOOR).sorted(Comparator.comparingDouble(Node::exclusiveMs).reversed()).limit(3).toList();
+        }
     }
 
     // ---------------------------------------------------------------- rule
@@ -167,8 +190,11 @@ final class ExplainRunner {
         if (!r.analyze()) return "planned only, nothing was executed: " + r.nodes().size() + " nodes, estimated cost " + fmt(r.totalCost()) + ", " + scans;
         String slow = r.slowest().isEmpty() ? "" : "; slowest: " + r.slowest().getFirst().label() + " " + fmt(r.slowest().getFirst().exclusiveMs()) + " ms";
         double worst = r.worstError();
+        String flow = r.multiplication() >= MULTIPLICATION_FLOOR ? "; rows multiply: up to " + fmt(r.widest().actualRows() * r.widest().loops()) + " rows through " + r.widest().label()
+            + " for " + fmt(r.rowsReturned()) + " returned (" + fmt(r.multiplication()) + "x)" : "";
+        String again = r.repeated().isEmpty() ? "" : "; repeated " + fmt(r.repeated().getFirst().loops()) + " times: " + r.repeated().getFirst().label();
         return "executed in " + fmt(r.executionMs()) + " ms (planning " + fmt(r.planningMs()) + " ms)" + slow + "; " + scans
-            + (worst >= 10 ? "; worst row estimate off by " + fmt(worst) + "x" : "");
+            + (worst >= 10 ? "; worst row estimate off by " + fmt(worst) + "x" : "") + flow + again;
     }
 
     static String fmt(double value) {
@@ -219,6 +245,21 @@ final class ExplainRunner {
             for (Node n : r.misestimated()) md.append("| ").append(cell(n.label())).append(" | ").append(fmt(n.estRows())).append(" | ").append(fmt(n.actualRows()))
                 .append(" | ").append(fmt(n.error())).append("x |\n");
             md.append("\nNodes that expect and return fewer than ").append((int) ERROR_FLOOR_ROWS).append(" rows are not counted.\n\n");
+        }
+        if (r.analyze() && (r.multiplication() >= MULTIPLICATION_FLOOR || !r.repeated().isEmpty())) {
+            md.append("## Where rows multiply or work repeats\n\n");
+            if (r.multiplication() >= MULTIPLICATION_FLOOR) {
+                Node w = r.widest();
+                md.append("**Row flow.** Up to ").append(fmt(w.actualRows() * w.loops())).append(" rows flowed through `").append(cell(w.label())).append("`, the statement returns ")
+                    .append(fmt(r.rowsReturned())).append(" (").append(fmt(r.multiplication())).append("x). Joins multiplied rows and a DISTINCT, GROUP BY, LIMIT or filter threw them away. ")
+                    .append("Count the rows after each join (a funnel): where the count rises while the number of distinct keys stays flat, that join fans out. Fix the join key or aggregate before joining.\n\n");
+            }
+            if (!r.repeated().isEmpty()) {
+                md.append("**Repeated work.** These nodes run once per row of their parent (a lookup per row, the N+1 pattern). The time is the total of all loops.\n\n| Node | Times run | Own time ms | Share of run time |\n|---|---:|---:|---:|\n");
+                for (Node x : r.repeated()) md.append("| ").append(cell(x.label())).append(" | ").append(fmt(x.loops())).append(" | ").append(fmt(x.exclusiveMs())).append(" | ")
+                    .append(r.executionMs() <= 0 ? "-" : String.format(Locale.ROOT, "%.0f%%", 100.0 * x.exclusiveMs() / r.executionMs())).append(" |\n");
+                md.append("\nOwn time adds up the time of every parallel worker, so it can be larger than the elapsed time. The fix is one set-based query (join or `= ANY(array)`) instead of one lookup per row.\n\n");
+            }
         }
         if (!r.notices().isEmpty()) {
             List<Step> steps = r.steps();
