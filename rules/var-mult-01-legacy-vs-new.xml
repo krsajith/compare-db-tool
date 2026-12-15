@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- VaR currency multiplier: legacy MySQL (curr_mult_table via helper_var_mult_factor_view) against the new view.
+     Read only. Question: does legacy store 1/spot for CM CCL, CM CRD, CM JN and EG THE (view curr_mult_view) while
+     the new view stores constant/spot, and is every other product equal?
+     Prediction written before running:
+       listed products: new = legacy x constant_curr_mult (differences expected for the ones with a constant other than 1)
+       all other products: no differences
+     Run with the target environment (postgres-dev or postgres-uat); legacy side is mysql-oprdb02. -->
+<rules name="var-mult-01-legacy-vs-new">
+
+  <parameters>
+    <param name="vd" type="date" value="2026-12-14"/>
+  </parameters>
+
+  <sql id="identity" db="target" export="full"><![CDATA[
+    SELECT current_database() AS db_name, inet_server_port() AS port, current_user AS db_user, now() AS db_time
+  ]]></sql>
+
+  <!-- 1. Live legacy definitions (not the dump) -->
+  <sql id="legacy-view-text" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT table_name, view_definition
+    FROM information_schema.views
+    WHERE table_schema = 'dbsystemuat' AND table_name LIKE 'curr_mult_view%'
+    ORDER BY table_name
+  ]]></sql>
+
+  <sql id="legacy-view-exception" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT table_name,
+           CASE WHEN view_definition LIKE '%CM CRD%' THEN 1 ELSE 0 END AS lists_cm_crd,
+           CASE WHEN view_definition LIKE '%CM JN%' THEN 1 ELSE 0 END AS lists_cm_jn,
+           CASE WHEN view_definition LIKE '%CM CCL%' THEN 1 ELSE 0 END AS lists_cm_ccl,
+           CASE WHEN view_definition LIKE '%EG THE%' THEN 1 ELSE 0 END AS lists_eg_the
+    FROM information_schema.views
+    WHERE table_schema = 'dbsystemuat' AND table_name = 'curr_mult_view'
+  ]]></sql>
+
+  <sql id="legacy-routine-text" db="mysql-oprdb02" export="full"><![CDATA[
+    SELECT routine_name, routine_definition
+    FROM information_schema.routines
+    WHERE routine_schema = 'dbsystemuat' AND routine_name IN ('sp_curr_mult_extract', 'update_curr_mult_table')
+  ]]></sql>
+
+  <!-- 2. Product master inputs: same constants, types and spot ids on both sides? Spot id compared in lower case -->
+  <sql id="legacy-pm" db="mysql-oprdb02" export="none"><![CDATA[
+    SELECT invenio_product_code, lower(curr_mult_type) AS curr_mult_type, constant_curr_mult,
+           lower(curr_mult_factor) AS curr_mult_factor, lot_mult, murex_mult
+    FROM dbsystemuat.product_master_table
+    WHERE curr_mult_type IS NOT NULL
+  ]]></sql>
+
+  <sql id="target-pm" db="target" export="none"><![CDATA[
+    SELECT invenio_product_code, lower(curr_mult_type) AS curr_mult_type, constant_curr_mult,
+           lower(curr_mult_factor) AS curr_mult_factor, lot_mult, murex_mult
+    FROM opera.product_master_table
+    WHERE curr_mult_type IS NOT NULL
+  ]]></sql>
+
+  <compare id="pm" source="legacy-pm" target="target-pm" export="full">
+    <key columns="invenio_product_code"/>
+    <column name="constant_curr_mult" absTol="0.0000001"/>
+    <column name="lot_mult" absTol="0.0000001"/>
+    <column name="murex_mult" absTol="0.0000001"/>
+  </compare>
+
+  <!-- 3. Multipliers for one value date, split into the four exception products and the rest -->
+  <sql id="legacy-mult-listed" db="mysql-oprdb02" export="none"><![CDATA[
+    SELECT invenio_product_code, value_date, curr_mult, lot_mult, mult_factor
+    FROM dbsystemuat.helper_var_mult_factor_view
+    WHERE value_date = :vd AND invenio_product_code IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE')
+  ]]></sql>
+
+  <sql id="target-mult-listed" db="target" export="none"><![CDATA[
+    SELECT invenio_product_code, value_date, curr_mult, lot_mult, mult_factor
+    FROM opera.helper_var_mult_factor_view
+    WHERE value_date = :vd AND invenio_product_code IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE')
+  ]]></sql>
+
+  <compare id="mult-listed" source="legacy-mult-listed" target="target-mult-listed" export="full">
+    <key columns="invenio_product_code,value_date"/>
+    <column name="curr_mult" absTol="0.0000001"/>
+    <column name="lot_mult" absTol="0.0000001"/>
+    <column name="mult_factor" absTol="0.0000001"/>
+  </compare>
+
+  <sql id="legacy-mult-other" db="mysql-oprdb02" export="none"><![CDATA[
+    SELECT invenio_product_code, value_date, curr_mult, lot_mult, mult_factor
+    FROM dbsystemuat.helper_var_mult_factor_view
+    WHERE value_date = :vd AND invenio_product_code NOT IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE')
+  ]]></sql>
+
+  <sql id="target-mult-other" db="target" export="none"><![CDATA[
+    SELECT invenio_product_code, value_date, curr_mult, lot_mult, mult_factor
+    FROM opera.helper_var_mult_factor_view
+    WHERE value_date = :vd AND invenio_product_code NOT IN ('CM CCL', 'CM CRD', 'CM JN', 'EG THE')
+  ]]></sql>
+
+  <compare id="mult-other" source="legacy-mult-other" target="target-mult-other" export="full">
+    <key columns="invenio_product_code,value_date"/>
+    <column name="curr_mult" absTol="0.0000001"/>
+    <column name="lot_mult" absTol="0.0000001"/>
+    <column name="mult_factor" absTol="0.0000001"/>
+  </compare>
+
+  <expect ref="identity" rows="1" reason="connected to the target environment"/>
+  <expect ref="legacy-view-exception" column="lists_cm_crd" equals="1" reason="live legacy curr_mult_view still has the CM CRD one over spot exception"/>
+  <expect ref="pm" different="0" reason="constants, types and lot multipliers are equal in legacy and new"/>
+  <expect ref="mult-other" different="0" only-source="0" only-target="0" reason="every product outside the exception list has the same multiplier"/>
+  <compress id="bundle" file="var-mult-01-legacy-vs-new.zip">
+    <include ref="identity"/><include ref="legacy-view-text"/><include ref="legacy-view-exception"/><include ref="legacy-routine-text"/>
+    <include ref="pm"/><include ref="mult-listed"/><include ref="mult-other"/>
+  </compress>
+</rules>
