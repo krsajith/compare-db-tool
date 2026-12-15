@@ -9,13 +9,24 @@
     <param name="schema" type="string" value="opera"/>
     <param name="slowSeconds" type="integer" value="30"/>
   </parameters>
+  <sql id="visibility" db="target" timeout="60" export="full"><![CDATA[
+SELECT current_user::text AS tool_user, coalesce(a.datname, '') AS database_name,
+       pg_has_role(current_user, 'pg_read_all_stats', 'MEMBER')::text AS can_see_all_sessions,
+       count(1) AS other_sessions,
+       count(1) FILTER (WHERE a.state IS NULL) AS hidden_sessions,
+       string_agg(DISTINCT a.usename, ', ') AS session_users
+FROM pg_stat_activity a
+WHERE a.pid <> pg_backend_pid() AND a.backend_type = 'client backend'
+GROUP BY a.datname
+ORDER BY 4 DESC
+  ]]></sql>
   <sql id="activity" db="target" timeout="60" export="full"><![CDATA[
 SELECT a.pid, a.state, round(extract(epoch FROM clock_timestamp() - a.query_start))::bigint AS running_seconds,
        round(extract(epoch FROM clock_timestamp() - a.xact_start))::bigint AS transaction_seconds,
        a.wait_event_type, a.wait_event, array_to_string(pg_blocking_pids(a.pid), ',') AS blocked_by,
        a.usename AS db_user, a.application_name, left(regexp_replace(a.query, '[[:space:]]+', ' ', 'g'), 400) AS query
 FROM pg_stat_activity a
-WHERE a.datname = current_database() AND a.pid <> pg_backend_pid() AND a.state <> 'idle'
+WHERE a.datname = current_database() AND a.pid <> pg_backend_pid() AND coalesce(a.state, 'hidden') <> 'idle'
 ORDER BY a.query_start
 LIMIT 50
   ]]></sql>
@@ -24,7 +35,7 @@ SELECT a.pid, a.state, round(extract(epoch FROM clock_timestamp() - a.query_star
        array_to_string(pg_blocking_pids(a.pid), ',') AS blocked_by, a.application_name,
        left(regexp_replace(a.query, '[[:space:]]+', ' ', 'g'), 400) AS query
 FROM pg_stat_activity a
-WHERE a.datname = current_database() AND a.pid <> pg_backend_pid() AND a.state <> 'idle'
+WHERE a.datname = current_database() AND a.pid <> pg_backend_pid() AND coalesce(a.state, 'hidden') <> 'idle'
   AND clock_timestamp() - a.query_start > make_interval(secs => :slowSeconds)
 ORDER BY a.query_start
 LIMIT 50
@@ -112,9 +123,10 @@ UNION ALL
 SELECT 'financial year view filters status Active',
        coalesce((pg_get_viewdef(to_regclass(:schema || '.valuation_financial_year_view')) LIKE '%Active%')::text, 'view missing')
   ]]></sql>
+  <expect ref="visibility" each="true" column="hidden_sessions" equals="0" reason="the tool account can see what other users run, else activity and long_running prove nothing"/>
   <expect ref="long_running" rows="0" reason="no statement has been running longer than slowSeconds"/>
   <expect ref="stale" rows="0" reason="every big table has fresh statistics and autovacuum is on"/>
   <expect ref="settings_bad" rows="0" reason="planner settings are tuned"/>
   <expect ref="invalid_indexes" rows="0" reason="no half-built index"/>
-  <compress id="bundle" file="perf-db-01-stats-and-activity.zip"><include ref="activity"/><include ref="long_running"/><include ref="stale"/><include ref="big_tables"/><include ref="settings"/><include ref="settings_bad"/><include ref="invalid_indexes"/><include ref="view_state"/></compress>
+  <compress id="bundle" file="perf-db-01-stats-and-activity.zip"><include ref="visibility"/><include ref="activity"/><include ref="long_running"/><include ref="stale"/><include ref="big_tables"/><include ref="settings"/><include ref="settings_bad"/><include ref="invalid_indexes"/><include ref="view_state"/></compress>
 </rules>
