@@ -61,7 +61,7 @@
 
   <expect ref="identity" rows="1" reason="connected to the target environment"/>
   <expect ref="config-meta" rows="&gt;=1" reason="a Combined VAR pipeline config is stored in the database"/>
-  <expect ref="mentions" column="reads_helper_view" equals="true" reason="the pipeline reads helper_var_mult_factor_view"/>
+  <expect ref="mentions" column="reads_helper_view" equals="t" reason="the pipeline reads helper_var_mult_factor_view"/>
   <compress id="bundle" file="var-mult-04-combined-var-config.zip">
     <include ref="identity"/><include ref="config-meta"/><include ref="mult-factor-text"/><include ref="const-mult-text"/>
     <include ref="mentions"/><include ref="full-config"/>
