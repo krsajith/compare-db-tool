@@ -5,6 +5,7 @@
      var_series_one: one continuation series, the way VaR looked each series up before yesterday's fix, about 150 times per run.
      var_series_prefetch: up to 150 series in one query, the way VaR reads them now (engine commit 49e8313). The series are the first ones in the table, not the real positions.
      ff_view_read: the FF Portfolio read of helper_eod_monthend_report_view for the latest settlement date of the BU.
+     Each explain also records the load on the database while it runs (monitor): wait events, parallel workers, other sessions, temp files.
      Run: perf-check.ps1 with the Timed switch -->
 <rules name="perf-db-05-report-queries">
   <parameters>
@@ -12,16 +13,16 @@
     <param name="bu" type="string" value="CFS"/>
     <param name="ffBu" type="string" value="OGP"/>
   </parameters>
-  <explain id="traders_rebuild_read" db="target" timeout="180"><![CDATA[
+  <explain id="traders_rebuild_read" db="target" timeout="180" monitor="true" monitor-ms="1000"><![CDATA[
 SELECT 1 FROM opera.helper_settle_pricing_subportfoliovalues_view WHERE tenant_id = :tenant AND LOWER(business_unit) = LOWER(:bu)
   ]]></explain>
-  <explain id="var_series_one" db="target" timeout="180"><![CDATA[
+  <explain id="var_series_one" db="target" timeout="180" monitor="true" monitor-ms="1000"><![CDATA[
 SELECT settlement_date, price_change FROM opera.var_cont_price_change_table
 WHERE cont_month = (SELECT cont_month FROM opera.var_cont_price_change_table ORDER BY cont_month LIMIT 1)
   AND settlement_date <= (SELECT settlement_date FROM opera.valuation_date_table WHERE tenant_id = :tenant AND UPPER(business_unit) = UPPER(:bu) ORDER BY value_date DESC LIMIT 1)
 ORDER BY settlement_date DESC LIMIT 260
   ]]></explain>
-  <explain id="var_series_prefetch" db="target" timeout="180"><![CDATA[
+  <explain id="var_series_prefetch" db="target" timeout="180" monitor="true" monitor-ms="1000"><![CDATA[
 SELECT cont_month, settlement_date, price_change FROM (
   SELECT cont_month, settlement_date, price_change,
          ROW_NUMBER() OVER (PARTITION BY cont_month ORDER BY settlement_date DESC) AS rn
@@ -30,7 +31,7 @@ SELECT cont_month, settlement_date, price_change FROM (
     AND settlement_date <= (SELECT settlement_date FROM opera.valuation_date_table WHERE tenant_id = :tenant AND UPPER(business_unit) = UPPER(:bu) ORDER BY value_date DESC LIMIT 1)) x
 WHERE rn <= 260 ORDER BY cont_month, settlement_date
   ]]></explain>
-  <explain id="ff_view_read" db="target" timeout="180"><![CDATA[
+  <explain id="ff_view_read" db="target" timeout="180" monitor="true" monitor-ms="1000"><![CDATA[
 SELECT value_date, settlement_date, asset_class, acc_group, group_type, counterparty_parent, product_code, subportfolio, mkt_value_usd
 FROM opera.helper_eod_monthend_report_view
 WHERE tenant_id = :tenant AND business_unit = UPPER(:ffBu)

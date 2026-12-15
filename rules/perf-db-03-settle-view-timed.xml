@@ -6,7 +6,7 @@
     <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
     <param name="bu" type="string" value="CFS"/>
   </parameters>
-  <explain id="settle_view_timed" db="target" timeout="120"><![CDATA[
+  <explain id="settle_view_timed" db="target" timeout="120" monitor="true" monitor-ms="1000"><![CDATA[
 SELECT 1 FROM opera.input_security_settlement_value_view WHERE tenant_id = :tenant AND business_unit = :bu
   ]]></explain>
   <expect ref="settle_view_timed" max-ms="5000" reason="one BU should come back within 5 seconds"/>

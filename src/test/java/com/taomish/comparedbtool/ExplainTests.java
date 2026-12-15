@@ -185,4 +185,60 @@ class ExplainTests {
         assertThat(Files.readString(outcome.directory().resolve("MANUAL_ACTIONS.md"))).contains("works on PostgreSQL datasources only");
         assertThat(Files.readString(outcome.directory().resolve("EXPECTATIONS.md"))).contains("explain did not complete");
     }
+
+    // ---------------------------------------------------------------- monitor
+
+    private static ActivityMonitor.Tick tick(long at, int workers, String waitType, String wait, int otherActive, int lockWaiting, int hidden, List<Long> blockers) {
+        List<ActivityMonitor.Process> processes = new java.util.ArrayList<>();
+        processes.add(new ActivityMonitor.Process("leader", "active", waitType, wait));
+        for (int i = 0; i < workers; i++) processes.add(new ActivityMonitor.Process("worker", "active", null, null));
+        return new ActivityMonitor.Tick(at, processes, otherActive + 2, otherActive, lockWaiting, hidden, blockers);
+    }
+
+    @Test void theMonitorSplitsTheTimeByWaitEventAndCountsTheOtherSessions() {
+        var report = new ActivityMonitor.Report(1000, 4200, List.of(
+            tick(0, 2, null, null, 1, 0, 0, List.of()),
+            tick(1000, 2, "IO", "DataFileRead", 3, 0, 0, List.of()),
+            tick(2000, 2, "Lock", "relation", 5, 1, 2, List.of(777L)),
+            tick(3000, 0, null, null, 0, 0, 0, List.of())),
+            new ActivityMonitor.Counters(10, 90, 2, 4096, 0, 7, 1),
+            List.of(new ActivityMonitor.Blocker(777, "app_user", "engine", "idle in transaction", "UPDATE t SET a = 1")), List.of());
+        // 4 leader + 6 worker process-ticks: 8 CPU (running), 1 disk read, 1 lock wait
+        assertThat(report.shares().getFirst().getKey()).isEqualTo("CPU (running)");
+        assertThat(report.shares().getFirst().getValue()).isEqualTo(80.0);
+        assertThat(report.shares()).extracting(java.util.Map.Entry::getKey).contains("IO:DataFileRead", "Lock:relation");
+        assertThat(report.maxWorkers()).isEqualTo(2);
+        assertThat(report.maxOtherActive()).isEqualTo(5);
+        assertThat(report.averageOtherActive()).isEqualTo(2.25);
+        assertThat(report.maxHidden()).isEqualTo(2);
+        assertThat(report.blockedTicks()).isEqualTo(1);
+        assertThat(report.headline()).contains("4 samples").contains("CPU (running) 80%").contains("up to 2 parallel workers").contains("waited on a lock in 1 samples");
+        assertThat(report.markdown()).contains("| IO:DataFileRead |").contains("| 777 | app_user | engine | idle in transaction | UPDATE t SET a = 1 |")
+            .contains("Buffer hit ratio | 90.00%").contains("Temp bytes written | 4096").contains("cannot see into | | 2 |").contains("a minimum");
+        assertThat(report.csv().lines().count()).isEqualTo(1 + 3 + 3 + 3 + 1);
+        assertThat(report.csv()).contains("2000,leader,active,Lock,relation,Lock:relation,7,5,1,2,777");
+    }
+
+    @Test void aStatementShorterThanTheIntervalSaysSoInsteadOfPretendingToBeIdle() {
+        var report = new ActivityMonitor.Report(1000, 80, List.of(), null, List.of(), List.of());
+        assertThat(report.headline()).contains("no sample taken").contains("lower monitor-ms");
+        assertThat(report.markdown()).doesNotContain("Where the statement spent its time");
+        var unreadable = new ActivityMonitor.Report(1000, 5000, List.of(), null, List.of(), List.of("database counters: permission denied for view pg_stat_database"));
+        assertThat(unreadable.markdown()).contains("Could not read").contains("permission denied");
+    }
+
+    @Test void aProcessThatIsNotRunningShowsItsState() {
+        assertThat(new ActivityMonitor.Process("leader", "idle in transaction", null, null).label()).isEqualTo("idle in transaction");
+        assertThat(new ActivityMonitor.Process("leader", null, null, null).label()).isEqualTo("state hidden");
+        assertThat(new ActivityMonitor.Process("leader", "active", "", null).label()).isEqualTo("CPU (running)");
+    }
+
+    @Test void theMonitorOptionIsReadAndChecked() throws Exception {
+        var ok = rules("<explain id=\"p\" db=\"test\" monitor=\"true\" monitor-ms=\"250\">SELECT 1 AS a</explain>").explains.getFirst();
+        assertThat(ok.monitor).isTrue();
+        assertThat(ok.monitorMs).isEqualTo(250);
+        assertThat(rules("<explain id=\"p\" db=\"test\">SELECT 1 AS a</explain>").explains.getFirst().monitor).isFalse();
+        assertThatThrownBy(() -> rules("<explain id=\"p\" db=\"test\" monitor=\"true\" analyze=\"false\">SELECT 1 AS a</explain>")).hasMessageContaining("needs analyze");
+        assertThatThrownBy(() -> rules("<explain id=\"p\" db=\"test\" monitor=\"true\" monitor-ms=\"10\">SELECT 1 AS a</explain>")).hasMessageContaining("monitor-ms must be between");
+    }
 }

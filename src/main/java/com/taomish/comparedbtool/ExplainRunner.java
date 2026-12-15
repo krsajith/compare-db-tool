@@ -62,6 +62,8 @@ final class ExplainRunner {
         if (explain.db == null || explain.db.isBlank()) throw new ToolException("<explain> " + explain.id + " needs a datasource name (db=\"...\").");
         if (explain.timeout < 1 || explain.timeout > 86400) throw new ToolException("<explain> " + explain.id + ": timeout must be between 1 and 86400 seconds (24 hours).");
         if (explain.text == null || explain.text.isBlank()) throw new ToolException("<explain> " + explain.id + " needs the SELECT or WITH statement as its text.");
+        if (explain.monitor && !explain.analyze) throw new ToolException("<explain> " + explain.id + ": monitor=\"true\" needs analyze=\"true\" (a plan-only explain executes nothing to watch).");
+        if (explain.monitorMs < 100 || explain.monitorMs > 60000) throw new ToolException("<explain> " + explain.id + ": monitor-ms must be between 100 and 60000.");
         SqlGuard.validate(explain.text);
         // inputs from earlier queries: aliases declared, queries exist; the values arrive when it runs (after all queries)
         Chaining.needs(asSql(explain), queryIds, Set.of());
@@ -79,6 +81,7 @@ final class ExplainRunner {
         long start = System.nanoTime();
         QueryRunner.Plan plan = runner.explain(explain, parameters);
         String json = plan.json();
+        ActivityMonitor.Report monitor = plan.monitor();
         List<String> notices = plan.notices();
         Result parsed = parse(explain.id, explain.analyze, json);
         Path folder = directory.resolve(explain.id);
@@ -87,16 +90,20 @@ final class ExplainRunner {
         Files.writeString(text, render(parsed));
         Files.writeString(raw, json + System.lineSeparator());
         List<Path> files = new ArrayList<>(List.of(summary, text, raw));
+        if (monitor != null) { Path samples = folder.resolve("monitor.csv"); Files.writeString(samples, monitor.csv()); files.add(samples); }
         if (!notices.isEmpty()) { Files.writeString(notes, String.join(System.lineSeparator(), notices) + System.lineSeparator()); files.add(notes); }
         List<Step> steps = steps(notices);
         String headline = parsed.headline + (steps.isEmpty() ? (notices.isEmpty() ? "" : "; the statement printed " + notices.size() + " messages")
             : "; " + steps.size() + " function steps, slowest: " + steps.stream().max(Comparator.comparingLong(Step::ms)).map(s -> s.name() + " " + s.ms() + " ms").orElse(""));
+        if (monitor != null) headline += "; " + monitor.headline();
         Result r = new Result(parsed.id, parsed.analyze, parsed.planningMs, parsed.executionMs, parsed.totalCost, parsed.nodes, parsed.sharedHit, parsed.sharedRead,
             files, headline, List.copyOf(notices));
-        Files.writeString(summary, markdown(explain, r, (System.nanoTime() - start) / 1_000_000));
+        Files.writeString(summary, markdown(explain, r, (System.nanoTime() - start) / 1_000_000) + (monitor == null ? "" : n_(monitor)));
         LOG.info("Explain {}: {}", explain.id, headline);
         return r;
     }
+
+    private static String n_(ActivityMonitor.Report monitor) { return System.lineSeparator() + monitor.markdown(); }
 
     // ---------------------------------------------------------------- parsing
 

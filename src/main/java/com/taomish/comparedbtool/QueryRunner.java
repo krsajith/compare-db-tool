@@ -39,6 +39,8 @@ public final class QueryRunner implements AutoCloseable {
     private final boolean allowProd;
     private final Map<String, HikariDataSource> pools = new ConcurrentHashMap<>();
     private final Map<String, HikariDataSource> tempPools = new ConcurrentHashMap<>();
+    /** A second read-only connection per datasource, used only by ActivityMonitor while an explain runs on the first. */
+    private final Map<String, HikariDataSource> monitorPools = new ConcurrentHashMap<>();
     private final long connectTimeoutMs;
     public QueryRunner(DatasourceSettings settings, boolean allowProd) { this(settings, allowProd, 30_000); }
     /** {@code connectTimeoutMs}: how long to wait for a connection before giving up (a check should not wait as long as a run). */
@@ -61,8 +63,9 @@ public final class QueryRunner implements AutoCloseable {
             finally { connection.rollback(); }
         }
     }
-    private HikariDataSource datasource(String name, boolean tempTables) {
-        return (tempTables ? tempPools : pools).computeIfAbsent(name, key -> {
+    private HikariDataSource datasource(String name, boolean tempTables) { return datasource(name, tempTables, false); }
+    private HikariDataSource datasource(String name, boolean tempTables, boolean monitor) {
+        return (monitor ? monitorPools : tempTables ? tempPools : pools).computeIfAbsent(name, key -> {
             var definition = settings.getDatasources().get(key);
             if (definition == null) throw new ToolException("Unknown datasource: " + key);
             if (!tempTables && !definition.isReadOnly()) throw new ToolException("Datasource must be read-only: " + key);
@@ -73,13 +76,13 @@ public final class QueryRunner implements AutoCloseable {
             if (definition.getPassword() != null && definition.getPassword().contains("${"))
                 throw new ToolException("Set the password environment variable for datasource " + key + ".");
             HikariConfig config = new HikariConfig();
-            config.setPoolName("compare-" + (tempTables ? "temp-" : "") + key);
+            config.setPoolName("compare-" + (monitor ? "monitor-" : tempTables ? "temp-" : "") + key);
             config.setJdbcUrl(definition.getUrl());
             config.setUsername(definition.getUsername());
             config.setPassword(definition.getPassword());
             if (definition.getDriverClassName() != null && !definition.getDriverClassName().isBlank())
                 config.setDriverClassName(definition.getDriverClassName());
-            config.setReadOnly(!tempTables);
+            config.setReadOnly(!tempTables || monitor);
             config.setAutoCommit(false);
             config.setMaximumPoolSize(1);
             config.setMinimumIdle(0);
@@ -88,7 +91,7 @@ public final class QueryRunner implements AutoCloseable {
             SessionSettings.configure(config, definition.getUrl());
             // a statement that runs for hours sends nothing over the connection: keepalive stops a VPN or firewall from dropping it as idle
             if (definition.getUrl().startsWith("jdbc:postgresql:")) config.addDataSourceProperty("tcpKeepAlive", "true");
-            if (!tempTables && definition.getUrl().startsWith("jdbc:postgresql:"))
+            if ((!tempTables || monitor) && definition.getUrl().startsWith("jdbc:postgresql:"))
                 config.setConnectionInitSql("SET default_transaction_read_only = on");
             else if (!tempTables && definition.getUrl().startsWith("jdbc:mysql:"))
                 config.setConnectionInitSql("SET SESSION TRANSACTION READ ONLY");
@@ -265,9 +268,31 @@ public final class QueryRunner implements AutoCloseable {
      * The plan of a statement as PostgreSQL JSON. analyze=true runs it (EXPLAIN ANALYZE) in the read-only pool, which is always rolled back, so it
      * cannot write; analyze=false only plans it and executes nothing. Production datasources still need --allow-prod.
      */
-    public record Plan(String json, List<String> notices) {}
+    public record Plan(String json, List<String> notices, ActivityMonitor.Report monitor) {
+        public Plan(String json, List<String> notices) { this(json, notices, null); }
+    }
 
     public Plan explain(Rules.Explain explain, Map<String, Object> parameters) {
+        if (!explain.monitor) return explain(explain, parameters, null);
+        var definition = settings.getDatasources().get(explain.db);
+        if (definition == null || definition.getUrl() == null || !definition.getUrl().startsWith("jdbc:postgresql:"))
+            throw new ToolException("<explain> " + explain.id + " works on PostgreSQL datasources only: " + explain.db);
+        ActivityMonitor monitor = ActivityMonitor.start(datasource(explain.db, false, true), explain.monitorMs);
+        Plan plan;
+        try { plan = explain(explain, parameters, monitor); }
+        catch (RuntimeException e) { monitor.close(); throw e; }
+        return new Plan(plan.json(), plan.notices(), monitor.finish());
+    }
+
+    /** Tells the monitor which backend runs the statement, right before it starts. A failure here only costs the monitor its samples. */
+    private static void announce(Connection connection, ActivityMonitor monitor) {
+        if (monitor == null) return;
+        try (Statement s = connection.createStatement(); ResultSet r = s.executeQuery("SELECT pg_backend_pid()")) {
+            if (r.next()) monitor.statementStarts(r.getLong(1));
+        } catch (SQLException e) { LOG.warn("Monitor could not read the backend pid: {}", e.toString()); monitor.close(); }
+    }
+
+    private Plan explain(Rules.Explain explain, Map<String, Object> parameters, ActivityMonitor monitor) {
         Rules.Sql rule = ExplainRunner.asSql(explain);
         String sql = SqlGuard.validate(rule.text);
         TempTablePolicy.validate(rule, settings);
@@ -278,12 +303,13 @@ public final class QueryRunner implements AutoCloseable {
         String options = explain.analyze ? "ANALYZE" + (explain.buffers ? ", BUFFERS" : "") + ", FORMAT JSON" : "FORMAT JSON";
         LOG.info("Explain {} datasource={} analyze={} timeoutSeconds={}", explain.id, explain.db, explain.analyze, explain.timeout);
         if (explain.tempTables) LOG.warn("Temp-table mode datasource={} explain={}; transaction will be rolled back", explain.db, explain.id);
-        if (explain.generic) return explainGeneric(explain, sql, parameters, options);
+        if (explain.generic) return explainGeneric(explain, sql, parameters, options, monitor);
         var template = new NamedParameterJdbcTemplate(datasource(explain.db, explain.tempTables));
         return template.execute("EXPLAIN (" + options + ") " + sql, parameters, (PreparedStatementCallback<Plan>) statement -> {
             try {
                 statement.setQueryTimeout(explain.timeout);
                 StringBuilder text = new StringBuilder();
+                announce(statement.getConnection(), monitor);
                 try (ResultSet result = statement.executeQuery()) {
                     while (result.next()) text.append(Objects.toString(result.getString(1), ""));
                 }
@@ -317,7 +343,7 @@ public final class QueryRunner implements AutoCloseable {
     }
 
     /** Plans the statement as a prepared statement with a generic plan (what the application gets after pgjdbc's prepareThreshold), then rolls back and cleans up the connection. */
-    private Plan explainGeneric(Rules.Explain explain, String sql, Map<String, Object> parameters, String options) {
+    private Plan explainGeneric(Rules.Explain explain, String sql, Map<String, Object> parameters, String options, ActivityMonitor monitor) {
         var source = new org.springframework.jdbc.core.namedparam.MapSqlParameterSource(parameters);
         var parsed = NamedParameterUtils.parseSqlStatement(sql);
         String jdbcSql = NamedParameterUtils.substituteNamedParameters(parsed, source);
@@ -342,6 +368,7 @@ public final class QueryRunner implements AutoCloseable {
                 try (PreparedStatement statement = connection.prepareStatement("EXPLAIN (" + options + ") EXECUTE cdt_generic(" + literals + ")")) {
                     statement.setQueryTimeout(explain.timeout);
                     StringBuilder text = new StringBuilder();
+                    announce(connection, monitor);
                     try (ResultSet result = statement.executeQuery()) {
                         while (result.next()) text.append(Objects.toString(result.getString(1), ""));
                     }
@@ -418,5 +445,6 @@ public final class QueryRunner implements AutoCloseable {
         LOG.debug("Closing {} datasource pool(s)", pools.size());
         pools.values().forEach(HikariDataSource::close);
         tempPools.values().forEach(HikariDataSource::close);
+        monitorPools.values().forEach(HikariDataSource::close);
     }
 }

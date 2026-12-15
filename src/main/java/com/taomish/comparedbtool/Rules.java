@@ -49,7 +49,7 @@ public class Rules {
         @JacksonXmlProperty(isAttribute = true) public int fetchSize = 1000;
         @JacksonXmlProperty(isAttribute = true) public long maxRows;
         @JacksonXmlProperty(isAttribute = true) public boolean tempTables;
-        /** Inputs from earlier queries: "alias=query-id, other"; the SQL refers to :alias.column or :alias.column[]. */
+        /** Inputs: "alias=query-id, other"; the SQL refers to :alias.column or :alias.column[]. */
         @JacksonXmlProperty(isAttribute = true) public String uses;
         /** Run only after these queries or comparisons (comma separated ids) have finished, without using their rows. */
         @JacksonXmlProperty(isAttribute = true) public String after;
@@ -162,6 +162,10 @@ public class Rules {
         @JacksonXmlProperty(isAttribute = true) public boolean generic;
         /** Non-production only: lets the statement call a function that creates temp tables (a report function). Always rolled back, refused on production. */
         @JacksonXmlProperty(isAttribute = true) public boolean tempTables;
+        /** PostgreSQL only, needs analyze=true: sample the load on the database while the statement runs (wait events of the statement and its parallel workers, other sessions, database-wide counters) on a second connection. */
+        @JacksonXmlProperty(isAttribute = true) public boolean monitor;
+        /** Milliseconds between two samples of the monitor (100 to 60000, default 1000). */
+        @JacksonXmlProperty(isAttribute = true, localName = "monitor-ms") public int monitorMs = 1000;
         /** Inputs from earlier queries, like <sql uses="...">: "alias=query-id"; the statement refers to :alias.column (one row) or :alias.column[] (a list). */
         @JacksonXmlProperty(isAttribute = true) public String uses;
         @JacksonXmlText public String text;
