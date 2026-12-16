@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- usv-collation-04: is sorting in the query fast enough for the Underlying Id column filter, without changing the column (core PR 385)? Read only.
-     Runs the filter query of ColumnFilterOptionService as it is now (now_*) and with COLLATE ucs_basic (collate_*), for the tenant with the most rows.
+     Runs the filter query of ColumnFilterOptionService as it is now (now_*) and with COLLATE und-x-icu (collate_*), for the tenant with the most rows.
      collate_* under max-ms = the query-side fix is enough and needs no index. warm_up only fills the cache, ignore its time.
      On a database where the column is already ucs_basic (oga-dev) collate_* can use the index, so judge on UAT or prod. -->
 <rules name="usv-collation-04-dropdown-speed">
@@ -36,22 +36,22 @@ ORDER BY 1
 LIMIT 101
   ]]></explain>
   <explain id="collate_first_page" db="target" uses="t=pick" timeout="60"><![CDATA[
-SELECT DISTINCT underlying_id COLLATE ucs_basic AS underlying_id
+SELECT DISTINCT underlying_id COLLATE "und-x-icu" AS underlying_id
 FROM opera.underlying_settle_value_table
 WHERE tenant_id = :t.tenant_id AND underlying_id IS NOT NULL AND underlying_id <> ''
 ORDER BY 1
 LIMIT 101
   ]]></explain>
   <explain id="collate_next_page" db="target" uses="t=pick" timeout="60"><![CDATA[
-SELECT DISTINCT underlying_id COLLATE ucs_basic AS underlying_id
+SELECT DISTINCT underlying_id COLLATE "und-x-icu" AS underlying_id
 FROM opera.underlying_settle_value_table
 WHERE tenant_id = :t.tenant_id AND underlying_id IS NOT NULL AND underlying_id <> ''
-  AND underlying_id COLLATE ucs_basic > :cursor
+  AND underlying_id COLLATE "und-x-icu" > :cursor
 ORDER BY 1
 LIMIT 101
   ]]></explain>
   <explain id="collate_search" db="target" uses="t=pick" timeout="60"><![CDATA[
-SELECT DISTINCT underlying_id COLLATE ucs_basic AS underlying_id
+SELECT DISTINCT underlying_id COLLATE "und-x-icu" AS underlying_id
 FROM opera.underlying_settle_value_table
 WHERE tenant_id = :t.tenant_id AND underlying_id IS NOT NULL AND underlying_id <> ''
   AND lower(underlying_id) LIKE :search

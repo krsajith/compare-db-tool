@@ -12,7 +12,7 @@ WITH t AS (
 )
 SELECT tenant_id, underlying_id,
        row_number() OVER (ORDER BY underlying_id) AS position_now,
-       row_number() OVER (ORDER BY underlying_id COLLATE ucs_basic) AS position_legacy
+       row_number() OVER (ORDER BY underlying_id COLLATE "und-x-icu") AS position_legacy
 FROM ids
 ORDER BY position_legacy
   ]]></sql>
@@ -25,7 +25,7 @@ WITH t AS (
     WHERE u.underlying_id LIKE 'CM C%'
 ), p AS (
     SELECT row_number() OVER (ORDER BY underlying_id) AS position_now,
-           row_number() OVER (ORDER BY underlying_id COLLATE ucs_basic) AS position_legacy
+           row_number() OVER (ORDER BY underlying_id COLLATE "und-x-icu") AS position_legacy
     FROM ids
 )
 SELECT count(*) AS ids_checked, count(*) FILTER (WHERE position_now <> position_legacy) AS out_of_place FROM p
