@@ -7,12 +7,12 @@
       A. l-profile   : per BU rows, distinct underlyings, first and last value date. Shows whether it is a live feed or a frozen history.
       B. l-spread    : on the last date, how many underlyings have more than one price (several counterparties or currencies). Those cannot be matched one to one.
       C. n-profile   : what the new underlying_settle_value_table holds (rows, dates) and whether the legacy underlyings exist in it on the compare date.
-      D. compare     : on the compare date, legacy price per underlying (lower case key, lowest price if several) against the new price.
-    Parameter eqDate is the compare date, default the 02-Oct reference date. Change it to a date in the A result if the tables stop earlier.
+      D. compare     : the underlyings priced on each legacy table's last date (lower case key) against every underlying the new table has ever priced. Only-source = a legacy underlying the new system does not know. Dates are not matched because the legacy data stops in 2024 and the new data starts in Dec 2025.
+    Parameter eqDate only feeds l-spread and n-profile.
   -->
   <parameters>
     <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
-    <param name="eqDate" type="date" value="2026-10-02"/>
+    <param name="eqDate" type="date" value="2024-01-01"/>
   </parameters>
 
   <sql id="l-profile" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
@@ -39,19 +39,17 @@
   ]]></sql>
 
   <sql id="l-px" db="mysql-oprdb02" timeout="900" fetchSize="5000"><![CDATA[
-    SELECT price_key, MIN(settle_value) AS settle_value FROM (
-      SELECT lower(underlying_id) AS price_key, settle_value FROM dbsystemuat.equity_swaps_underlying_prices_table_pg7 WHERE value_date = :eqDate
-      UNION ALL SELECT lower(underlying_id), settle_value FROM dbsystemuat.equity_swaps_underlying_prices_table_pg8 WHERE value_date = :eqDate
-      UNION ALL SELECT lower(underlying_id), settle_value FROM dbsystemuat.equity_swaps_underlying_prices_table_qf5 WHERE value_date = :eqDate
-    ) u GROUP BY price_key
+    SELECT DISTINCT lower(underlying_id) AS price_key, 1 AS present FROM dbsystemuat.equity_swaps_underlying_prices_table_pg7 WHERE value_date = (SELECT MAX(value_date) FROM dbsystemuat.equity_swaps_underlying_prices_table_pg7)
+    UNION SELECT DISTINCT lower(underlying_id), 1 FROM dbsystemuat.equity_swaps_underlying_prices_table_pg8 WHERE value_date = (SELECT MAX(value_date) FROM dbsystemuat.equity_swaps_underlying_prices_table_pg8)
+    UNION SELECT DISTINCT lower(underlying_id), 1 FROM dbsystemuat.equity_swaps_underlying_prices_table_qf5 WHERE value_date = (SELECT MAX(value_date) FROM dbsystemuat.equity_swaps_underlying_prices_table_qf5)
   ]]></sql>
   <sql id="n-px" db="target" timeout="900" fetchSize="5000"><![CDATA[
-    SELECT lower(underlying_id) AS price_key, min(settle_value) AS settle_value
-    FROM opera.underlying_settle_value_table WHERE tenant_id = :tenant AND value_date = :eqDate GROUP BY lower(underlying_id)
+    SELECT DISTINCT lower(underlying_id) AS price_key, 1 AS present
+    FROM opera.underlying_settle_value_table WHERE tenant_id = :tenant
   ]]></sql>
   <compare id="eq-prices" source="l-px" target="n-px">
     <key columns="price_key"/>
-    <column name="settle_value" absTol="0.000001"/>
+    <column name="present"/>
   </compare>
 
   <expect ref="l-profile" rows="3" reason="the three legacy tables must exist"/>

@@ -6,7 +6,7 @@
     helper_calculated_settle_price_previous_vols_view* and the previous-vol accounting P&L views join it.
     Reasoning. It is a gap only if the new system has a previous-vol P&L or settle-with-previous-vol output. Evidence:
       A. l-prev       : per BU rows, securities, date range of the legacy table (is it a rolling copy or kept history).
-      B. l-vs-settle  : for the same security and date, how the previous-vol price differs from the normal settle price (so we know the size of the effect the new system would be missing).
+      B. l-vs-settle  : for the same security, previous-vol price against the latest normal settle price (the dates differ, the snapshot is a single old date), how the previous-vol price differs from the normal settle price (so we know the size of the effect the new system would be missing).
       C. n-objects    : any table, view or function in the new schema with previous vol in its name or body.
       D. n-callers    : any new function body that mentions previous_vol or previous_settle_vol.
     If C and D are empty, the previous-vol P&L reports have no new-system counterpart: record the owner decision. B tells how big the difference would be.
@@ -28,15 +28,18 @@
     SELECT 'USG' AS bu, COUNT(*) AS pairs, SUM(CASE WHEN ABS(p.settle_price - s.settle_price) > 0.000001 THEN 1 ELSE 0 END) AS price_differs,
            ROUND(MAX(ABS(p.settle_price - s.settle_price)), 6) AS max_price_diff
     FROM dbsystemuat.security_settlement_value_previous_vol_table_usg p
-    JOIN dbsystemuat.security_settlement_value_table_usg s ON s.security_id = p.security_id AND s.value_date = p.value_date
+    JOIN dbsystemuat.security_settlement_value_table_usg s ON s.security_id = p.security_id
+      AND s.value_date = (SELECT MAX(s2.value_date) FROM dbsystemuat.security_settlement_value_table_usg s2 WHERE s2.security_id = p.security_id)
     UNION ALL
     SELECT 'RMC', COUNT(*), SUM(CASE WHEN ABS(p.settle_price - s.settle_price) > 0.000001 THEN 1 ELSE 0 END), ROUND(MAX(ABS(p.settle_price - s.settle_price)), 6)
     FROM dbsystemuat.security_settlement_value_previous_vol_table_rmc p
-    JOIN dbsystemuat.security_settlement_value_table_rmc s ON s.security_id = p.security_id AND s.value_date = p.value_date
+    JOIN dbsystemuat.security_settlement_value_table_rmc s ON s.security_id = p.security_id
+      AND s.value_date = (SELECT MAX(s2.value_date) FROM dbsystemuat.security_settlement_value_table_rmc s2 WHERE s2.security_id = p.security_id)
     UNION ALL
     SELECT 'GPC', COUNT(*), SUM(CASE WHEN ABS(p.settle_price - s.settle_price) > 0.000001 THEN 1 ELSE 0 END), ROUND(MAX(ABS(p.settle_price - s.settle_price)), 6)
     FROM dbsystemuat.security_settlement_value_previous_vol_table_gpc p
-    JOIN dbsystemuat.security_settlement_value_table_gpc s ON s.security_id = p.security_id AND s.value_date = p.value_date
+    JOIN dbsystemuat.security_settlement_value_table_gpc s ON s.security_id = p.security_id
+      AND s.value_date = (SELECT MAX(s2.value_date) FROM dbsystemuat.security_settlement_value_table_gpc s2 WHERE s2.security_id = p.security_id)
   ]]></sql>
 
   <sql id="n-objects" db="target" timeout="300" export="full"><![CDATA[
