@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="tbl6-03-monthly-reset-legacy-vs-new">
+  <!--
+    Table 3 of 6: monthly_reset_date_table_pf6, pg7, pg8, qf1, qf2, qf5 (3,452 rows in total). Read by MATLAB generate_monthly_reset_deals_qf5 / _indexswap / _indexswap_pf6 and cancel_monthly_reset_deals.
+    The 6 triggers found by the reader search are the WRITERS (they fill it from trade_reset_master_table), not readers. So the real readers are the MATLAB reset-deal jobs.
+    Reasoning. This table belongs to the monthly-reset-deals feature of the equity and index swaps. It is a gap only if that feature is in scope in the new system. Evidence:
+      A. l-reset      : per BU rows and date range of monthly_reset_date_table.
+      B. l-trm        : the legacy trade_reset_master_table per BU (the source the triggers copy from), with rows and last update.
+      C. l-triggers   : the triggers that fill it. WRITES means the trigger inserts into the reset table, which proves they are writers.
+      D. n-objects    : does the new schema have any object with reset in its name (table, view, function), and its estimated rows.
+    If D shows nothing, the feature has no new-system counterpart: record the owner decision, no data compare is possible.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="l-reset" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT 'PF6' AS bu, COUNT(*) AS row_count, MIN(reset_date) AS first_reset, MAX(reset_date) AS last_reset FROM dbsystemuat.monthly_reset_date_table_pf6
+    UNION ALL SELECT 'PG7', COUNT(*), MIN(reset_date), MAX(reset_date) FROM dbsystemuat.monthly_reset_date_table_pg7
+    UNION ALL SELECT 'PG8', COUNT(*), MIN(reset_date), MAX(reset_date) FROM dbsystemuat.monthly_reset_date_table_pg8
+    UNION ALL SELECT 'QF1', COUNT(*), MIN(reset_date), MAX(reset_date) FROM dbsystemuat.monthly_reset_date_table_qf1
+    UNION ALL SELECT 'QF2', COUNT(*), MIN(reset_date), MAX(reset_date) FROM dbsystemuat.monthly_reset_date_table_qf2
+    UNION ALL SELECT 'QF5', COUNT(*), MIN(reset_date), MAX(reset_date) FROM dbsystemuat.monthly_reset_date_table_qf5
+  ]]></sql>
+
+  <sql id="l-trm" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT table_name, table_rows, update_time
+    FROM information_schema.tables
+    WHERE table_schema = 'dbsystemuat' AND table_name REGEXP '^trade_reset_master_table(_[a-z0-9]{3})?$' AND table_rows > 0
+    ORDER BY table_name
+  ]]></sql>
+
+  <sql id="l-triggers" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT trigger_name, event_object_table, action_timing, event_manipulation,
+           CASE WHEN LOWER(action_statement) REGEXP 'insert +into +[a-z_.`]*monthly_reset_date_table' THEN 'WRITES' ELSE 'other' END AS touches_reset_table
+    FROM information_schema.triggers
+    WHERE trigger_schema = 'dbsystemuat' AND LOWER(action_statement) LIKE '%monthly_reset_date_table%'
+    ORDER BY trigger_name
+  ]]></sql>
+
+  <sql id="n-objects" db="target" timeout="300" export="full"><![CDATA[
+    SELECT c.relname AS object_name, c.relkind, c.reltuples::bigint AS est_rows
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'opera' AND c.relkind IN ('r', 'v', 'm', 'p') AND c.relname LIKE '%reset%'
+    UNION ALL
+    SELECT p.proname, 'f', 0 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'opera' AND p.proname LIKE '%reset%'
+    ORDER BY 1
+  ]]></sql>
+
+  <expect ref="l-reset" rows="6" reason="the six legacy tables must exist"/>
+  <expect ref="n-objects" rows="&gt;=0"/>
+
+  <compress id="bundle" file="tbl6-03-monthly-reset-legacy-vs-new.zip">
+    <include ref="l-reset"/>
+    <include ref="l-trm"/>
+    <include ref="l-triggers"/>
+    <include ref="n-objects"/>
+  </compress>
+</rules>

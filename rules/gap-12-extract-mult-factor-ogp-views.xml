@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="gap-12-extract-mult-factor-ogp-views">
+  <!--
+    The three live legacy views that read extract_mult_factor_table_ogp. Result of gap-11: deal_ticket_security_info_table_view_ogp,
+    helper_netting_pnl_view_ogp, helper_settle_pricing_and_traders_pricing_view_ogp. The Nihal changeset on branch ffPortfolio (17 Dec)
+    ports only the third one. This rule shows how each of the other two uses the table, so the same logic can be ported.
+    snippets : the text around the first use of the table (300 characters before, 1000 in total), one row per view.
+    full     : the whole definition of the three views (long text).
+    Read only, legacy side only.
+  -->
+  <sql id="snippets" db="mysql-oprdb02" timeout="300" export="full"><![CDATA[
+    SELECT table_name AS view_name,
+           LENGTH(view_definition) AS definition_length,
+           SUBSTRING(view_definition, GREATEST(LOCATE('extract_mult_factor_table', LOWER(view_definition)) - 300, 1), 1000) AS first_use
+    FROM information_schema.views
+    WHERE table_schema = 'dbsystemuat'
+      AND table_name IN ('deal_ticket_security_info_table_view_ogp', 'helper_netting_pnl_view_ogp', 'helper_settle_pricing_and_traders_pricing_view_ogp')
+    ORDER BY table_name
+  ]]></sql>
+
+  <sql id="full" db="mysql-oprdb02" timeout="300" export="full"><![CDATA[
+    SELECT table_name AS view_name, view_definition
+    FROM information_schema.views
+    WHERE table_schema = 'dbsystemuat'
+      AND table_name IN ('deal_ticket_security_info_table_view_ogp', 'helper_netting_pnl_view_ogp', 'helper_settle_pricing_and_traders_pricing_view_ogp')
+    ORDER BY table_name
+  ]]></sql>
+
+  <expect ref="snippets" rows="3" reason="the three views must exist in legacy"/>
+  <expect ref="full" rows="3"/>
+
+  <compress id="bundle" file="gap-12-extract-mult-factor-ogp-views.zip">
+    <include ref="snippets"/>
+    <include ref="full"/>
+  </compress>
+</rules>

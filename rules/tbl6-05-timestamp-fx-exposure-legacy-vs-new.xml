@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="tbl6-05-timestamp-fx-exposure-legacy-vs-new">
+  <!--
+    Table 5 of 6: timestamp_fx_exposure_future_table_gpc (7.7 M rows), _ogp (863 k), _rba (474 k) and timestamp_fx_exposure_option_table_gpc (12.5 k), _ogp (377).
+    The reader search found 8 triggers and nothing else: no view, no routine, no MATLAB file. The triggers are the WRITERS: they copy each insert into fx_exposure_future_table_* /
+    fx_exposure_option_table_* into this table with a timestamp. So it is an insert history of the FX exposure feed, not an input of any report.
+    Reasoning. Not a gap unless someone reads the history outside the code we hold. Evidence:
+      A. l-hist       : per BU rows, date range, distinct trades of the history.
+      B. l-triggers   : the triggers, to prove they only write it. WRITES means the trigger inserts into the timestamp table.
+      C. l-source     : rows of the live source tables fx_exposure_future_table_* the history is copied from.
+      D. n-source     : rows per BU of the new fx_exposure_future_table (is the source itself migrated).
+      E. n-objects    : any history or timestamp object in the new schema.
+    If B shows only writers and D shows the source migrated, the history is audit data only: record "not needed" or load it as an archive if the business wants the history.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="l-hist" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT 'future GPC' AS what, COUNT(*) AS row_count, COUNT(DISTINCT trade_ref) AS trades, MIN(settle_date) AS first_date, MAX(settle_date) AS last_date FROM dbsystemuat.timestamp_fx_exposure_future_table_gpc
+    UNION ALL SELECT 'future OGP', COUNT(*), COUNT(DISTINCT trade_ref), MIN(settle_date), MAX(settle_date) FROM dbsystemuat.timestamp_fx_exposure_future_table_ogp
+    UNION ALL SELECT 'future RBA', COUNT(*), COUNT(DISTINCT trade_ref), MIN(settle_date), MAX(settle_date) FROM dbsystemuat.timestamp_fx_exposure_future_table_rba
+    UNION ALL SELECT 'option GPC', COUNT(*), COUNT(DISTINCT trade_ref), MIN(settle_date), MAX(settle_date) FROM dbsystemuat.timestamp_fx_exposure_option_table_gpc
+    UNION ALL SELECT 'option OGP', COUNT(*), COUNT(DISTINCT trade_ref), MIN(settle_date), MAX(settle_date) FROM dbsystemuat.timestamp_fx_exposure_option_table_ogp
+  ]]></sql>
+
+  <sql id="l-triggers" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT trigger_name, event_object_table, action_timing, event_manipulation,
+           CASE WHEN LOWER(action_statement) REGEXP 'insert +into +[a-z_.`]*timestamp_fx_exposure' THEN 'WRITES' ELSE 'other' END AS touches_timestamp_table
+    FROM information_schema.triggers
+    WHERE trigger_schema = 'dbsystemuat' AND LOWER(action_statement) LIKE '%timestamp_fx_exposure%'
+    ORDER BY trigger_name
+  ]]></sql>
+
+  <sql id="l-source" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT 'future GPC' AS what, COUNT(*) AS row_count, MAX(settle_date) AS last_date FROM dbsystemuat.fx_exposure_future_table_gpc
+    UNION ALL SELECT 'future OGP', COUNT(*), MAX(settle_date) FROM dbsystemuat.fx_exposure_future_table_ogp
+    UNION ALL SELECT 'future RBA', COUNT(*), MAX(settle_date) FROM dbsystemuat.fx_exposure_future_table_rba
+    UNION ALL SELECT 'option GPC', COUNT(*), MAX(settle_date) FROM dbsystemuat.fx_exposure_option_table_gpc
+    UNION ALL SELECT 'option OGP', COUNT(*), MAX(settle_date) FROM dbsystemuat.fx_exposure_option_table_ogp
+  ]]></sql>
+
+  <sql id="n-source" db="target" timeout="900" export="full"><![CDATA[
+    SELECT 'future' AS what, business_unit, count(*) AS row_count, max(settle_date) AS last_date
+    FROM opera.fx_exposure_future_table WHERE tenant_id = :tenant GROUP BY business_unit
+    UNION ALL
+    SELECT 'option', business_unit, count(*), max(settle_date)
+    FROM opera.fx_exposure_option_table WHERE tenant_id = :tenant GROUP BY business_unit
+    ORDER BY 1, 2
+  ]]></sql>
+
+  <sql id="n-objects" db="target" timeout="300" export="full"><![CDATA[
+    SELECT c.relname AS object_name, c.relkind, c.reltuples::bigint AS est_rows
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'opera' AND c.relkind IN ('r', 'v', 'm', 'p') AND c.relname LIKE '%fx_exposure%'
+    ORDER BY c.relname
+  ]]></sql>
+
+  <expect ref="l-hist" rows="5" reason="the five legacy tables must exist"/>
+  <expect ref="n-objects" rows="&gt;=1"/>
+
+  <compress id="bundle" file="tbl6-05-timestamp-fx-exposure-legacy-vs-new.zip">
+    <include ref="l-hist"/>
+    <include ref="l-triggers"/>
+    <include ref="l-source"/>
+    <include ref="n-source"/>
+    <include ref="n-objects"/>
+  </compress>
+</rules>

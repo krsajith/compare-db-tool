@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="tbl6-06-commission-store-legacy-vs-new">
+  <!--
+    Table 6 of 6: commission_store_table_pg7 (1,688 rows), _pg8 (145), _qf5 (498,747). Written by MATLAB QF5_Commission_Calculation*.m, read by view commission_report_view_qf5
+    (the QF5 commission report). Per trade: trade_date, stock, quantity, price, counterparty_parent, commission, exchange fees, sales tax, amount.
+    Reasoning. A gap only if the commission report for these BUs is in scope and the new system has no commission data. Evidence:
+      A. l-comm      : per BU rows, date range, totals of commission and amount.
+      B. l-bkr       : the broker commission store tables of the same family (another reader of similar data), per BU with rows.
+      C. n-objects   : any commission table, view or function in the new schema, with estimated rows.
+      D. n-bkr       : exact rows per BU in the new broker_commission_store_table (Liquibase created, may be empty).
+    If C shows no counterpart for commission_store, the QF5/PG7/PG8 commission report is not in the new system: owner decision, no data compare is possible.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="l-comm" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT 'PG7' AS bu, COUNT(*) AS row_count, MIN(trade_date) AS first_date, MAX(trade_date) AS last_date, ROUND(SUM(commission), 2) AS commission_total, ROUND(SUM(amount), 2) AS amount_total FROM dbsystemuat.commission_store_table_pg7
+    UNION ALL SELECT 'PG8', COUNT(*), MIN(trade_date), MAX(trade_date), ROUND(SUM(commission), 2), ROUND(SUM(amount), 2) FROM dbsystemuat.commission_store_table_pg8
+    UNION ALL SELECT 'QF5', COUNT(*), MIN(trade_date), MAX(trade_date), ROUND(SUM(commission), 2), ROUND(SUM(amount), 2) FROM dbsystemuat.commission_store_table_qf5
+  ]]></sql>
+
+  <sql id="l-bkr" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT table_name, table_rows, update_time
+    FROM information_schema.tables
+    WHERE table_schema = 'dbsystemuat' AND table_name REGEXP '^broker_commission_store_table_[a-z0-9]{3}$' AND table_rows > 0
+    ORDER BY table_name
+  ]]></sql>
+
+  <sql id="n-objects" db="target" timeout="300" export="full"><![CDATA[
+    SELECT c.relname AS object_name, c.relkind, c.reltuples::bigint AS est_rows
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'opera' AND c.relkind IN ('r', 'v', 'm', 'p') AND c.relname LIKE '%commission%'
+    ORDER BY c.relname
+  ]]></sql>
+
+  <sql id="n-bkr" db="target" timeout="300" export="full"><![CDATA[
+    SELECT business_unit, count(*) AS row_count FROM opera.broker_commission_store_table WHERE tenant_id = :tenant GROUP BY business_unit ORDER BY business_unit
+  ]]></sql>
+
+  <expect ref="l-comm" rows="3" reason="the three legacy tables must exist"/>
+  <expect ref="n-objects" rows="&gt;=0"/>
+
+  <compress id="bundle" file="tbl6-06-commission-store-legacy-vs-new.zip">
+    <include ref="l-comm"/>
+    <include ref="l-bkr"/>
+    <include ref="n-objects"/>
+    <include ref="n-bkr"/>
+  </compress>
+</rules>

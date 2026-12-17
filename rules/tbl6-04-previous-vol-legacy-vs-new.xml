@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="tbl6-04-previous-vol-legacy-vs-new">
+  <!--
+    Table 4 of 6: security_settlement_value_previous_vol_table_ebo, gpc, og2, osg, rmc, usg (about 1,950 rows in total, but 59 legacy views read it).
+    It is the OUTPUT of MATLAB derivativepricerinterface_previous_settle_vols.m: security prices recomputed with the previous day's volatilities. The views
+    helper_calculated_settle_price_previous_vols_view* and the previous-vol accounting P&L views join it.
+    Reasoning. It is a gap only if the new system has a previous-vol P&L or settle-with-previous-vol output. Evidence:
+      A. l-prev       : per BU rows, securities, date range of the legacy table (is it a rolling copy or kept history).
+      B. l-vs-settle  : for the same security and date, how the previous-vol price differs from the normal settle price (so we know the size of the effect the new system would be missing).
+      C. n-objects    : any table, view or function in the new schema with previous vol in its name or body.
+      D. n-callers    : any new function body that mentions previous_vol or previous_settle_vol.
+    If C and D are empty, the previous-vol P&L reports have no new-system counterpart: record the owner decision. B tells how big the difference would be.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="l-prev" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT 'EBO' AS bu, COUNT(*) AS row_count, COUNT(DISTINCT security_id) AS securities, MIN(value_date) AS first_date, MAX(value_date) AS last_date FROM dbsystemuat.security_settlement_value_previous_vol_table_ebo
+    UNION ALL SELECT 'GPC', COUNT(*), COUNT(DISTINCT security_id), MIN(value_date), MAX(value_date) FROM dbsystemuat.security_settlement_value_previous_vol_table_gpc
+    UNION ALL SELECT 'OG2', COUNT(*), COUNT(DISTINCT security_id), MIN(value_date), MAX(value_date) FROM dbsystemuat.security_settlement_value_previous_vol_table_og2
+    UNION ALL SELECT 'OSG', COUNT(*), COUNT(DISTINCT security_id), MIN(value_date), MAX(value_date) FROM dbsystemuat.security_settlement_value_previous_vol_table_osg
+    UNION ALL SELECT 'RMC', COUNT(*), COUNT(DISTINCT security_id), MIN(value_date), MAX(value_date) FROM dbsystemuat.security_settlement_value_previous_vol_table_rmc
+    UNION ALL SELECT 'USG', COUNT(*), COUNT(DISTINCT security_id), MIN(value_date), MAX(value_date) FROM dbsystemuat.security_settlement_value_previous_vol_table_usg
+  ]]></sql>
+
+  <sql id="l-vs-settle" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT 'USG' AS bu, COUNT(*) AS pairs, SUM(CASE WHEN ABS(p.settle_price - s.settle_price) > 0.000001 THEN 1 ELSE 0 END) AS price_differs,
+           ROUND(MAX(ABS(p.settle_price - s.settle_price)), 6) AS max_price_diff
+    FROM dbsystemuat.security_settlement_value_previous_vol_table_usg p
+    JOIN dbsystemuat.security_settlement_value_table_usg s ON s.security_id = p.security_id AND s.value_date = p.value_date
+    UNION ALL
+    SELECT 'RMC', COUNT(*), SUM(CASE WHEN ABS(p.settle_price - s.settle_price) > 0.000001 THEN 1 ELSE 0 END), ROUND(MAX(ABS(p.settle_price - s.settle_price)), 6)
+    FROM dbsystemuat.security_settlement_value_previous_vol_table_rmc p
+    JOIN dbsystemuat.security_settlement_value_table_rmc s ON s.security_id = p.security_id AND s.value_date = p.value_date
+    UNION ALL
+    SELECT 'GPC', COUNT(*), SUM(CASE WHEN ABS(p.settle_price - s.settle_price) > 0.000001 THEN 1 ELSE 0 END), ROUND(MAX(ABS(p.settle_price - s.settle_price)), 6)
+    FROM dbsystemuat.security_settlement_value_previous_vol_table_gpc p
+    JOIN dbsystemuat.security_settlement_value_table_gpc s ON s.security_id = p.security_id AND s.value_date = p.value_date
+  ]]></sql>
+
+  <sql id="n-objects" db="target" timeout="300" export="full"><![CDATA[
+    SELECT c.relname AS object_name, c.relkind, c.reltuples::bigint AS est_rows
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'opera' AND c.relkind IN ('r', 'v', 'm', 'p')
+      AND (c.relname LIKE '%previous%vol%' OR c.relname LIKE '%prev%vol%')
+    ORDER BY c.relname
+  ]]></sql>
+
+  <sql id="n-callers" db="target" timeout="300" export="full"><![CDATA[
+    SELECT p.proname AS function_name
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'opera' AND (p.prosrc ILIKE '%previous_vol%' OR p.prosrc ILIKE '%previous_settle_vol%')
+    ORDER BY p.proname
+  ]]></sql>
+
+  <expect ref="l-prev" rows="6" reason="the six legacy tables must exist"/>
+  <expect ref="n-objects" rows="&gt;=0"/>
+  <expect ref="n-callers" rows="&gt;=0"/>
+
+  <compress id="bundle" file="tbl6-04-previous-vol-legacy-vs-new.zip">
+    <include ref="l-prev"/>
+    <include ref="l-vs-settle"/>
+    <include ref="n-objects"/>
+    <include ref="n-callers"/>
+  </compress>
+</rules>

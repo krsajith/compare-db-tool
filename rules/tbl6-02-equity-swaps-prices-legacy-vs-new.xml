@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="tbl6-02-equity-swaps-prices-legacy-vs-new">
+  <!--
+    Table 2 of 6: equity_swaps_underlying_prices_table_pg7 (2.2 M rows), _pg8 (10.9 k), _qf5 (9.3 M). Read by MATLAB Consolidate_eqswap_Trades.m, Convert_Prices_to_USD.m,
+    generate_monthly_reset_deals_qf5.m and by the pg7 pricing views. Same shape as underlying_settle_value_table plus counterparty_parent and currency.
+    Reasoning. If the new system already holds the same prices in underlying_settle_value_table, the legacy table is redundant. Steps:
+      A. l-profile   : per BU rows, distinct underlyings, first and last value date. Shows whether it is a live feed or a frozen history.
+      B. l-spread    : on the last date, how many underlyings have more than one price (several counterparties or currencies). Those cannot be matched one to one.
+      C. n-profile   : what the new underlying_settle_value_table holds (rows, dates) and whether the legacy underlyings exist in it on the compare date.
+      D. compare     : on the compare date, legacy price per underlying (lower case key, lowest price if several) against the new price.
+    Parameter eqDate is the compare date, default the 02-Oct reference date. Change it to a date in the A result if the tables stop earlier.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="eqDate" type="date" value="2026-10-02"/>
+  </parameters>
+
+  <sql id="l-profile" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT 'PG7' AS bu, COUNT(*) AS row_count, COUNT(DISTINCT underlying_id) AS underlyings, MIN(value_date) AS first_date, MAX(value_date) AS last_date, COUNT(DISTINCT value_date) AS dates FROM dbsystemuat.equity_swaps_underlying_prices_table_pg7
+    UNION ALL SELECT 'PG8', COUNT(*), COUNT(DISTINCT underlying_id), MIN(value_date), MAX(value_date), COUNT(DISTINCT value_date) FROM dbsystemuat.equity_swaps_underlying_prices_table_pg8
+    UNION ALL SELECT 'QF5', COUNT(*), COUNT(DISTINCT underlying_id), MIN(value_date), MAX(value_date), COUNT(DISTINCT value_date) FROM dbsystemuat.equity_swaps_underlying_prices_table_qf5
+  ]]></sql>
+
+  <sql id="l-spread" db="mysql-oprdb02" timeout="900" export="full"><![CDATA[
+    SELECT 'PG7' AS bu, COUNT(*) AS underlyings, SUM(CASE WHEN n > 1 THEN 1 ELSE 0 END) AS with_several_prices
+    FROM (SELECT underlying_id, COUNT(*) AS n FROM dbsystemuat.equity_swaps_underlying_prices_table_pg7 WHERE value_date = :eqDate GROUP BY underlying_id) a
+    UNION ALL
+    SELECT 'PG8', COUNT(*), SUM(CASE WHEN n > 1 THEN 1 ELSE 0 END)
+    FROM (SELECT underlying_id, COUNT(*) AS n FROM dbsystemuat.equity_swaps_underlying_prices_table_pg8 WHERE value_date = :eqDate GROUP BY underlying_id) a
+    UNION ALL
+    SELECT 'QF5', COUNT(*), SUM(CASE WHEN n > 1 THEN 1 ELSE 0 END)
+    FROM (SELECT underlying_id, COUNT(*) AS n FROM dbsystemuat.equity_swaps_underlying_prices_table_qf5 WHERE value_date = :eqDate GROUP BY underlying_id) a
+  ]]></sql>
+
+  <sql id="n-profile" db="target" timeout="900" export="full"><![CDATA[
+    SELECT count(*) AS row_count, count(DISTINCT underlying_id) AS underlyings, min(value_date) AS first_date, max(value_date) AS last_date,
+           count(*) FILTER (WHERE value_date = :eqDate) AS rows_on_compare_date
+    FROM opera.underlying_settle_value_table WHERE tenant_id = :tenant
+  ]]></sql>
+
+  <sql id="l-px" db="mysql-oprdb02" timeout="900" fetchSize="5000"><![CDATA[
+    SELECT price_key, MIN(settle_value) AS settle_value FROM (
+      SELECT lower(underlying_id) AS price_key, settle_value FROM dbsystemuat.equity_swaps_underlying_prices_table_pg7 WHERE value_date = :eqDate
+      UNION ALL SELECT lower(underlying_id), settle_value FROM dbsystemuat.equity_swaps_underlying_prices_table_pg8 WHERE value_date = :eqDate
+      UNION ALL SELECT lower(underlying_id), settle_value FROM dbsystemuat.equity_swaps_underlying_prices_table_qf5 WHERE value_date = :eqDate
+    ) u GROUP BY price_key
+  ]]></sql>
+  <sql id="n-px" db="target" timeout="900" fetchSize="5000"><![CDATA[
+    SELECT lower(underlying_id) AS price_key, min(settle_value) AS settle_value
+    FROM opera.underlying_settle_value_table WHERE tenant_id = :tenant AND value_date = :eqDate GROUP BY lower(underlying_id)
+  ]]></sql>
+  <compare id="eq-prices" source="l-px" target="n-px">
+    <key columns="price_key"/>
+    <column name="settle_value" absTol="0.000001"/>
+  </compare>
+
+  <expect ref="l-profile" rows="3" reason="the three legacy tables must exist"/>
+  <expect ref="n-profile" rows="1"/>
+
+  <compress id="bundle" file="tbl6-02-equity-swaps-prices-legacy-vs-new.zip">
+    <include ref="l-profile"/>
+    <include ref="l-spread"/>
+    <include ref="n-profile"/>
+  </compress>
+</rules>
