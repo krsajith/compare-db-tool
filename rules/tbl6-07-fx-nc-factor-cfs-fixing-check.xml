@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="tbl6-07-fx-nc-factor-cfs-fixing-check">
+  <!--
+    Follow-up to tbl6-01. The CFS factor differs on 4,447 of 265,775 trades: 2,700 are legacy 1.0 against a new value that is not 1, the rest is about 2 percent drift.
+    Hypothesis to prove or reject: the legacy table is a snapshot taken by sp_fx_nc_factor_extract with a past value date. In the legacy procedures a trade that is not
+    yet fixed (is_fixing_done = 0) and is a multiplication product gets factor 1 until the fixing is loaded. The new view computes live from the current valuation date.
+    Evidence, in order:
+      A. l-cross : legacy table, per is_fixing_done and per has-fixing-row, how many trades have factor 1 and how many do not.
+      B. n-cross : the same cut on the new view, for all CFS trades.
+      C. n-valdate : the CFS valuation date and settlement date in the new system (the date the new view prices at).
+      D. compare : per trade, factor, is_fixing_done, has_fixing and fixing_rate, legacy against new. The breakdowns group the DIFFERENT rows by the legacy values.
+    Reading the result. If the differing trades are legacy fixed=0 and new fixed=1, the legacy snapshot is just older: the new view is right.
+    If legacy and new agree on fixed and fixing_rate but the factor differs, the cause is the pricing date (the drift group), not fixings.
+    If fixed or fixing_rate differ, the migrated fixing data differs from legacy: a data problem to raise.
+    Read only. The tenant default is the single tenant.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+
+  <sql id="l-cross" db="mysql-oprdb02" timeout="600" export="full"><![CDATA[
+    SELECT c.is_fixing_done AS fixed, CASE WHEN x.trade_id IS NULL THEN 0 ELSE 1 END AS has_fixing,
+           CASE WHEN ABS(f.fx_nc_factor - 1) < 0.000000001 THEN 'one' ELSE 'not one' END AS factor_class, COUNT(*) AS trades
+    FROM dbsystemuat.fx_nc_factor_table_cfs f
+    LEFT JOIN dbsystemuat.cloned_deal_ticket_table_cfs c ON c.trade_id = f.trade_id
+    LEFT JOIN dbsystemuat.fixing_table_cfs x ON x.trade_id = f.trade_id
+    GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
+  ]]></sql>
+
+  <sql id="n-cross" db="target" timeout="1800" export="full"><![CDATA[
+    SELECT c.is_fixing_done AS fixed, CASE WHEN ft.trade_id IS NULL THEN 0 ELSE 1 END AS has_fixing,
+           CASE WHEN abs(v.fx_nc_factor - 1) < 0.000000001 THEN 'one' ELSE 'not one' END AS factor_class, count(*) AS trades
+    FROM opera.fx_nc_factor_view v
+    LEFT JOIN opera.cloned_deal_ticket_table c ON c.tenant_id = v.tenant_id AND c.business_unit = v.business_unit AND c.trade_id = v.trade_id
+    LEFT JOIN opera.fixing_table ft ON ft.tenant_id = v.tenant_id AND ft.business_unit = v.business_unit AND ft.trade_id = v.trade_id
+    WHERE v.tenant_id = :tenant AND v.business_unit = 'CFS'
+    GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
+  ]]></sql>
+
+  <sql id="n-valdate" db="target" timeout="300" export="full"><![CDATA[
+    SELECT business_unit, value_date, settlement_date FROM opera.valuation_date_table WHERE tenant_id = :tenant AND business_unit = 'CFS'
+  ]]></sql>
+
+  <sql id="l-state" db="mysql-oprdb02" timeout="600" fetchSize="5000"><![CDATA[
+    SELECT f.trade_id, f.fx_nc_factor, c.is_fixing_done AS fixed, CASE WHEN x.trade_id IS NULL THEN 0 ELSE 1 END AS has_fixing, x.fixing_rate
+    FROM dbsystemuat.fx_nc_factor_table_cfs f
+    LEFT JOIN dbsystemuat.cloned_deal_ticket_table_cfs c ON c.trade_id = f.trade_id
+    LEFT JOIN dbsystemuat.fixing_table_cfs x ON x.trade_id = f.trade_id
+  ]]></sql>
+  <sql id="n-state" db="target" timeout="1800" fetchSize="5000"><![CDATA[
+    SELECT v.trade_id, v.fx_nc_factor, c.is_fixing_done AS fixed, CASE WHEN ft.trade_id IS NULL THEN 0 ELSE 1 END AS has_fixing, ft.fixing_rate
+    FROM opera.fx_nc_factor_view v
+    LEFT JOIN opera.cloned_deal_ticket_table c ON c.tenant_id = v.tenant_id AND c.business_unit = v.business_unit AND c.trade_id = v.trade_id
+    LEFT JOIN opera.fixing_table ft ON ft.tenant_id = v.tenant_id AND ft.business_unit = v.business_unit AND ft.trade_id = v.trade_id
+    WHERE v.tenant_id = :tenant AND v.business_unit = 'CFS'
+  ]]></sql>
+  <compare id="fx-state" source="l-state" target="n-state">
+    <key columns="trade_id"/>
+    <column name="fx_nc_factor" absTol="0.000000001"/>
+    <column name="fixed"/>
+    <column name="has_fixing"/>
+    <column name="fixing_rate" absTol="0.000000001"/>
+    <breakdown columns="fixed,has_fixing" top="10"/>
+    <breakdown columns="fixed" top="5"/>
+  </compare>
+
+  <expect ref="l-cross" rows="&gt;=1" reason="the legacy CFS factor table must hold rows"/>
+  <expect ref="n-valdate" rows="1" reason="one CFS valuation date row in the new system"/>
+
+  <compress id="bundle" file="tbl6-07-fx-nc-factor-cfs-fixing-check.zip">
+    <include ref="l-cross"/>
+    <include ref="n-cross"/>
+    <include ref="n-valdate"/>
+  </compress>
+</rules>

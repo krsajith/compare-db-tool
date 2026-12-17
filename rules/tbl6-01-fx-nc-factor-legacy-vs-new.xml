@@ -2,8 +2,8 @@
 <rules name="tbl6-01-fx-nc-factor-legacy-vs-new">
   <!--
     Table 1 of 6: fx_nc_factor_table_cfs (231,897 rows) and fx_nc_factor_table_rmc (10,473 rows). Legacy cache, read by 1 view and 8 routines, filled by sp_fx_nc_factor_extract.
-    Reasoning. The new view opera.fx_nc_factor_view computes the factor live and its Liquibase comment says "factor is 1 for every BU". So the question is
-    whether the legacy table holds anything other than 1:
+    Reasoning. The new view opera.fx_nc_factor_view computes the factor live. The run of 17 Dec showed the CFS factor is not always 1 (legacy 2,001 of 265,775 trades, new far more),
+    so the question is where legacy and new differ. Follow-up rule: tbl6-07. Steps:
       A. fx-dist     : value distribution of the legacy factor per BU. All 1 means the table is redundant. Other values mean the new view is wrong for those trades.
       B. compare     : per trade_id, legacy factor against the new view. Shows trades only in legacy (view does not cover them), only in new, and different values.
     Read only. Parameter tenant is the tenant id of the target environment.
