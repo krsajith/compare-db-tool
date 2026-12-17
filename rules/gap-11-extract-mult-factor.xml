@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="gap-11-extract-mult-factor">
+  <!--
+    Who reads the legacy tables that the migration sheet marks "Not used by the system currently"? Live legacy MySQL schema dbsystemuat, read only.
+    Why: the db-schema dump and the MATLAB copy can be older than the live database (26 live tables, extract_mult_factor_table_ogp among them, have no definition in the dump).
+    Candidates: 1 table family (BU suffix removed), each with rows in the scan of migration-gap-scan-result.json.
+    Output: one row per table family that is read by at least one object of this kind; families with no reader do not appear (that is the finding).
+    Next step (done offline): follow the reader views up to the MATLAB reports, and the tables up through views that read views.
+    Run it with the compare script and this file as the rules argument (legacy side only, no target needed for 01 to 04, 11 needs the target-env flag for its last query).
+    Focus: extract_mult_factor_table_<bu>. Columns, rows, then every kind of reader.
+  -->
+  <sql id="columns" db="mysql-oprdb02" timeout="120" export="full"><![CDATA[
+    SELECT table_name, ordinal_position, column_name, column_type, is_nullable, column_key
+    FROM information_schema.columns
+    WHERE table_schema = 'dbsystemuat' AND table_name REGEXP '^extract_mult_factor_table(_[a-z0-9]{3})?$'
+    ORDER BY table_name, ordinal_position
+  ]]></sql>
+  <sql id="tables" db="mysql-oprdb02" timeout="120" export="full"><![CDATA[
+    SELECT table_name, table_rows, create_time, update_time
+    FROM information_schema.tables
+    WHERE table_schema = 'dbsystemuat' AND table_name REGEXP '^extract_mult_factor_table(_[a-z0-9]{3})?$'
+  ]]></sql>
+  <sql id="content-ogp" db="mysql-oprdb02" timeout="120" export="full"><![CDATA[
+    SELECT * FROM dbsystemuat.extract_mult_factor_table_ogp
+  ]]></sql>
+  <sql id="views" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
+    SELECT c.base AS table_family, 'VIEW' AS reader_kind, COUNT(DISTINCT o.nm) AS reader_objects,
+           SUBSTRING(GROUP_CONCAT(DISTINCT o.nm ORDER BY o.nm SEPARATOR ','), 1, 700) AS sample_readers
+    FROM (
+      SELECT 'extract_mult_factor_table' AS base
+    ) c
+    JOIN (
+      SELECT table_name AS nm, LOWER(view_definition) AS d FROM information_schema.views WHERE table_schema = 'dbsystemuat'
+    ) o ON LOCATE(c.base, o.d) > 0 AND o.d REGEXP CONCAT('`', c.base, '(_[a-z0-9]{3})?`')
+    GROUP BY c.base
+    ORDER BY c.base
+  ]]></sql>
+  <sql id="routines" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
+    SELECT c.base AS table_family, 'ROUTINE' AS reader_kind, COUNT(DISTINCT o.nm) AS reader_objects,
+           SUBSTRING(GROUP_CONCAT(DISTINCT o.nm ORDER BY o.nm SEPARATOR ','), 1, 700) AS sample_readers
+    FROM (
+      SELECT 'extract_mult_factor_table' AS base
+    ) c
+    JOIN (
+      SELECT routine_name AS nm, LOWER(routine_definition) AS d FROM information_schema.routines WHERE routine_schema = 'dbsystemuat'
+    ) o ON LOCATE(c.base, o.d) > 0 AND o.d REGEXP CONCAT('(^|[^a-z0-9_])', c.base, '(_[a-z0-9]{3})?([^a-z0-9_]|$)')
+    GROUP BY c.base
+    ORDER BY c.base
+  ]]></sql>
+  <sql id="routines-dynamic" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
+    SELECT c.base AS table_family, 'ROUTINE_DYNAMIC_NAME' AS reader_kind, COUNT(DISTINCT o.nm) AS reader_objects,
+           SUBSTRING(GROUP_CONCAT(DISTINCT o.nm ORDER BY o.nm SEPARATOR ','), 1, 700) AS sample_readers
+    FROM (
+      SELECT 'extract_mult_factor_table' AS base
+    ) c
+    JOIN (
+      SELECT routine_name AS nm, LOWER(routine_definition) AS d FROM information_schema.routines WHERE routine_schema = 'dbsystemuat'
+    ) o ON LOCATE(c.base, o.d) > 0 AND o.d REGEXP CONCAT('(^|[^a-z0-9_])', c.base, '_[''"]')
+    GROUP BY c.base
+    ORDER BY c.base
+  ]]></sql>
+  <sql id="triggers" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
+    SELECT c.base AS table_family, 'TRIGGER' AS reader_kind, COUNT(DISTINCT o.nm) AS reader_objects,
+           SUBSTRING(GROUP_CONCAT(DISTINCT o.nm ORDER BY o.nm SEPARATOR ','), 1, 700) AS sample_readers
+    FROM (
+      SELECT 'extract_mult_factor_table' AS base
+    ) c
+    JOIN (
+      SELECT trigger_name AS nm, LOWER(action_statement) AS d FROM information_schema.triggers WHERE trigger_schema = 'dbsystemuat'
+    ) o ON LOCATE(c.base, o.d) > 0 AND o.d REGEXP CONCAT('(^|[^a-z0-9_])', c.base, '(_[a-z0-9]{3})?([^a-z0-9_]|$)')
+    GROUP BY c.base
+    ORDER BY c.base
+  ]]></sql>
+  <sql id="events" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
+    SELECT c.base AS table_family, 'EVENT' AS reader_kind, COUNT(DISTINCT o.nm) AS reader_objects,
+           SUBSTRING(GROUP_CONCAT(DISTINCT o.nm ORDER BY o.nm SEPARATOR ','), 1, 700) AS sample_readers
+    FROM (
+      SELECT 'extract_mult_factor_table' AS base
+    ) c
+    JOIN (
+      SELECT event_name AS nm, LOWER(event_definition) AS d FROM information_schema.events WHERE event_schema = 'dbsystemuat'
+    ) o ON LOCATE(c.base, o.d) > 0 AND o.d REGEXP CONCAT('(^|[^a-z0-9_])', c.base, '(_[a-z0-9]{3})?([^a-z0-9_]|$)')
+    GROUP BY c.base
+    ORDER BY c.base
+  ]]></sql>
+  <sql id="pg-present" db="target" timeout="120" export="full"><![CDATA[
+    SELECT c.relname, c.relkind, c.reltuples::bigint AS est_rows
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'opera' AND c.relname ~ '^extract_mult_factor'
+  ]]></sql>
+  <expect ref="tables" rows="&gt;=1" reason="the table must exist in legacy"/>
+  <expect ref="content-ogp" rows="13" reason="the scan counted 13 rows"/>
+  <expect ref="columns" rows="&gt;=0"/>
+  <expect ref="views" rows="&gt;=0"/>
+  <expect ref="routines" rows="&gt;=0"/>
+  <expect ref="routines-dynamic" rows="&gt;=0"/>
+  <expect ref="triggers" rows="&gt;=0"/>
+  <expect ref="events" rows="&gt;=0"/>
+  <expect ref="pg-present" rows="&gt;=0"/>
+  <compress id="bundle" file="gap-11-extract-mult-factor.zip">
+    <include ref="columns"/>
+    <include ref="tables"/>
+    <include ref="content-ogp"/>
+    <include ref="views"/>
+    <include ref="routines"/>
+    <include ref="routines-dynamic"/>
+    <include ref="triggers"/>
+    <include ref="events"/>
+    <include ref="pg-present"/>
+  </compress>
+</rules>
