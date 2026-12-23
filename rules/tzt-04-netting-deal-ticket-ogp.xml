@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="tzt-04-netting-deal-ticket-ogp">
+  <!--
+    PR 410 (netting P&L and deal ticket views): are the OGP TZT multipliers the hours of the contract month after the deploy?
+    No refresh is needed, both are live views. Before PR 410 is deployed this rule fails for every month that does not have 744 hours.
+    Merge PR 410 only when rule tzt-01 shows that legacy reads the month table in these two views. Read only.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+  <sql id="month-table" db="target" timeout="600" export="full"><![CDATA[
+    SELECT month_label, lot_mult, mult_factor FROM opera.extract_mult_factor_table ORDER BY month_label
+  ]]></sql>
+  <sql id="netting-pnl-view" db="target" timeout="600" export="full"><![CDATA[
+
+    SELECT q.underlying, q.mult_now, q.mult_expected, count(*) AS row_count, count(DISTINCT q.trade_id) AS trades,
+           sum(CASE WHEN q.mult_now IS DISTINCT FROM q.mult_expected THEN 1 ELSE 0 END) AS wrong_rows,
+           sum(q.active_lots) AS active_lots,
+           sum((q.mult_expected - q.mult_now) * q.price * q.active_lots) AS value_gap_nc,
+           min(q.as_of) AS as_of_min, max(q.as_of) AS as_of_max
+    FROM (
+      SELECT si.underlying1_id AS underlying, n.mult_factor::double precision AS mult_now, em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(si.underlying1_id), 2) IN ('28','32','36','40') THEN 24 ELSE 0 END AS mult_expected,
+             n.trade_id, n.active_lots::double precision AS active_lots, n.premium::double precision AS price, n.netting_date AS as_of
+      FROM opera.helper_netting_pnl_view n
+      JOIN (SELECT DISTINCT tenant_id, business_unit, trade_id, security_id FROM opera.cloned_deal_ticket_table
+            WHERE tenant_id = :tenant AND business_unit IN ('OGP','ogp') AND is_latest_version = 1) t
+           ON t.tenant_id = n.tenant_id AND t.business_unit = n.business_unit AND t.trade_id = n.trade_id
+      JOIN opera.security_info_table si
+           ON si.tenant_id = t.tenant_id AND si.business_unit = t.business_unit AND si.security_id = t.security_id
+      LEFT JOIN opera.extract_mult_factor_table em
+           ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(si.underlying1_id)), ' ', 1)), 1))
+      WHERE n.tenant_id = :tenant AND n.business_unit IN ('OGP','ogp') AND n.product_code = 'TZT'
+    ) q
+    GROUP BY q.underlying, q.mult_now, q.mult_expected
+    ORDER BY q.underlying, q.mult_now
+  ]]></sql>
+  <sql id="deal-ticket-security-view" db="target" timeout="600" export="full"><![CDATA[
+
+    SELECT q.underlying, q.mult_now, q.mult_expected, count(*) AS row_count, count(DISTINCT q.trade_id) AS trades,
+           sum(CASE WHEN q.mult_now IS DISTINCT FROM q.mult_expected THEN 1 ELSE 0 END) AS wrong_rows,
+           sum(q.active_lots) AS active_lots,
+           sum((q.mult_expected - q.mult_now) * q.price * q.active_lots) AS value_gap_nc,
+           min(q.as_of) AS as_of_min, max(q.as_of) AS as_of_max
+    FROM (
+      SELECT d.p1_name AS underlying, d.mult_factor::double precision AS mult_now, em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(d.p1_name), 2) IN ('28','32','36','40') THEN 24 ELSE 0 END AS mult_expected,
+             d.trade_id, d.active_lots::double precision AS active_lots, d.settle_price::double precision AS price, d.value_date AS as_of
+      FROM opera.deal_ticket_security_info_table_view d
+      LEFT JOIN opera.extract_mult_factor_table em
+           ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(d.p1_name)), ' ', 1)), 1))
+      WHERE d.tenant_id = :tenant AND d.business_unit IN ('OGP','ogp') AND d.product_code = 'TZT'
+    ) q
+    GROUP BY q.underlying, q.mult_now, q.mult_expected
+    ORDER BY q.underlying, q.mult_now
+  ]]></sql>
+  <expect ref="month-table" rows="12" reason="one row per month"/>
+  <expect ref="netting-pnl-view" rows="&gt;=1" reason="no rows means this output was not tested"/>
+  <expect ref="netting-pnl-view" column="wrong_rows" equals="0" each="true" reason="TZT multiplier must be the hours of the contract month"/>
+  <expect ref="deal-ticket-security-view" rows="&gt;=1" reason="no rows means this output was not tested"/>
+  <expect ref="deal-ticket-security-view" column="wrong_rows" equals="0" each="true" reason="TZT multiplier must be the hours of the contract month"/>
+  <compress id="bundle" file="tzt-04-netting-deal-ticket-ogp.zip"><include ref="month-table"/><include ref="netting-pnl-view"/><include ref="deal-ticket-security-view"/></compress>
+</rules>
