@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="tzt-03-legacy-vs-new-ogp">
+  <!--
+    OGP TZT rows, legacy against new, for the client statement cache, recon settle cache, netting PnL view and deal ticket security view.
+    Read mult_factor first: if legacy is flat where new is flat, that output needs no change. valueDate must be a date both sides hold
+    (legacy caches keep one date). Money differences can also come from known parity items other than TZT: check mult_factor on the same row.
+    Read only.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="valueDate" type="date" value="2026-12-18"/>
+  </parameters>
+  <sql id="legacy-statement" db="mysql-oprdb02" timeout="900"><![CDATA[
+
+    SELECT trade_id, product_code, contract_number, value_date, active_lots, mult_factor, mtm_nc, mtm_usd, mkt_value_usd, premium_paid_usd
+    FROM dbsystemuat.helper_client_statement_report_view_cache_table_ogp
+    WHERE product_code LIKE '%TZT%' AND value_date = :valueDate
+  ]]></sql>
+  <sql id="new-statement" db="target" timeout="900"><![CDATA[
+
+    SELECT trade_id, product_code, contract_number, value_date, active_lots, mult_factor, mtm_nc, mtm_usd, mkt_value_usd, premium_paid_usd
+    FROM opera.helper_client_statement_report_view_cache_table
+    WHERE tenant_id = :tenant AND business_unit IN ('OGP','ogp') AND underlying1_id LIKE '%TZT%' AND value_date = :valueDate
+  ]]></sql>
+  <compare id="statement" source="legacy-statement" target="new-statement" export="full">
+    <key columns="trade_id"/>
+    <column name="value_date" dateOnly="true"/>
+    <column name="active_lots" absTol="0.0001"/>
+    <column name="mult_factor" absTol="0.000001"/>
+    <column name="mtm_nc" absTol="0.01"/>
+    <column name="mtm_usd" absTol="0.01"/>
+    <column name="mkt_value_usd" absTol="0.01"/>
+    <column name="premium_paid_usd" absTol="0.01"/>
+  </compare>
+  <expect ref="statement" different="0" only-source="0" only-target="0" reason="TZT rows of this output must equal legacy"/>
+  <expect ref="legacy-statement" rows="&gt;=1" reason="no legacy rows means this output was not compared"/>
+  <sql id="legacy-recon-settle" db="mysql-oprdb02" timeout="900"><![CDATA[
+
+    SELECT trade_id, product_code, value_date, active_lots, lot_mult1, mult_factor, mtm_nc, mtm_usd, market_value, premium_paid
+    FROM dbsystemuat.helper_settle_p_and_g_view_cache_table_ogp
+    WHERE product_code LIKE '%TZT%' AND value_date = :valueDate
+  ]]></sql>
+  <sql id="new-recon-settle" db="target" timeout="900"><![CDATA[
+
+    SELECT trade_id, product_code, value_date, active_lots, lot_mult1, mult_factor, mtm_nc, mtm_usd, market_value, premium_paid
+    FROM opera.helper_settle_p_and_g_view_cache_table
+    WHERE tenant_id = :tenant AND business_unit = 'OGP' AND p1_name LIKE '%TZT%' AND value_date = :valueDate
+  ]]></sql>
+  <compare id="recon-settle" source="legacy-recon-settle" target="new-recon-settle" export="full">
+    <key columns="trade_id"/>
+    <column name="value_date" dateOnly="true"/>
+    <column name="active_lots" absTol="0.0001"/>
+    <column name="mult_factor" absTol="0.000001"/>
+    <column name="lot_mult1" absTol="0.01"/>
+    <column name="mtm_nc" absTol="0.01"/>
+    <column name="mtm_usd" absTol="0.01"/>
+    <column name="market_value" absTol="0.01"/>
+    <column name="premium_paid" absTol="0.01"/>
+  </compare>
+  <expect ref="recon-settle" different="0" only-source="0" only-target="0" reason="TZT rows of this output must equal legacy"/>
+  <expect ref="legacy-recon-settle" rows="&gt;=1" reason="no legacy rows means this output was not compared"/>
+  <sql id="legacy-netting-pnl" db="mysql-oprdb02" timeout="900"><![CDATA[
+
+    SELECT trade_id, netting_id, contract_month, netting_date, active_lots, mult_factor, original_premium_paid
+    FROM dbsystemuat.helper_netting_pnl_view_ogp
+    WHERE product_code LIKE '%TZT%'
+  ]]></sql>
+  <sql id="new-netting-pnl" db="target" timeout="900"><![CDATA[
+
+    SELECT trade_id, netting_id, contract_month, netting_date, active_lots, mult_factor, original_premium_paid
+    FROM opera.helper_netting_pnl_view
+    WHERE tenant_id = :tenant AND business_unit IN ('OGP','ogp') AND product_code = 'TZT'
+  ]]></sql>
+  <compare id="netting-pnl" source="legacy-netting-pnl" target="new-netting-pnl" export="full">
+    <key columns="trade_id,netting_id"/>
+    <column name="netting_date" dateOnly="true"/>
+    <column name="active_lots" absTol="0.0001"/>
+    <column name="mult_factor" absTol="0.000001"/>
+    <column name="original_premium_paid" absTol="0.01"/>
+  </compare>
+  <expect ref="netting-pnl" different="0" only-source="0" only-target="0" reason="TZT rows of this output must equal legacy"/>
+  <expect ref="legacy-netting-pnl" rows="&gt;=1" reason="no legacy rows means this output was not compared"/>
+  <sql id="legacy-deal-ticket" db="mysql-oprdb02" timeout="900"><![CDATA[
+
+    SELECT trade_id, value_date, p1_name, active_lots, mult_factor, settle_price
+    FROM dbsystemuat.deal_ticket_security_info_table_view_ogp
+    WHERE product_code LIKE '%TZT%' AND value_date = :valueDate
+  ]]></sql>
+  <sql id="new-deal-ticket" db="target" timeout="900"><![CDATA[
+
+    SELECT trade_id, value_date, p1_name, active_lots, mult_factor, settle_price
+    FROM opera.deal_ticket_security_info_table_view
+    WHERE tenant_id = :tenant AND business_unit IN ('OGP','ogp') AND product_code = 'TZT' AND value_date = :valueDate
+  ]]></sql>
+  <compare id="deal-ticket" source="legacy-deal-ticket" target="new-deal-ticket" export="full">
+    <key columns="trade_id"/>
+    <column name="value_date" dateOnly="true"/>
+    <column name="active_lots" absTol="0.0001"/>
+    <column name="mult_factor" absTol="0.000001"/>
+    <column name="settle_price" absTol="0.01"/>
+  </compare>
+  <expect ref="deal-ticket" different="0" only-source="0" only-target="0" reason="TZT rows of this output must equal legacy"/>
+  <expect ref="legacy-deal-ticket" rows="&gt;=1" reason="no legacy rows means this output was not compared"/>
+  <compress id="bundle" file="tzt-03-legacy-vs-new-ogp.zip"><include ref="statement"/><include ref="recon-settle"/><include ref="netting-pnl"/><include ref="deal-ticket"/></compress>
+</rules>

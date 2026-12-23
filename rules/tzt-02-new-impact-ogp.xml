@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="tzt-02-new-impact-ogp">
+  <!--
+    Which new outputs still use the flat multiplier for OGP TZT? One query per output (client statement cache, recon settle and traders snapshot,
+    deal ticket security view, netting PnL view, EOD month-end view): multiplier now, expected month hours, rows, lots and value gap in native
+    currency (netting view: premium gap; traders snapshot: on traders value). Expected means the rule of the pricing view. Whether legacy applies it to the same output is rule tzt-01/03,
+    so a wrong row here is not yet a defect for the statement.
+    settle-controls and traders-controls check both multipliers (lot_mult1 and mult_factor) of every OGP row: TZT = month hours, other products = product master.
+    They need a snapshot refreshed after the deploy; a product master edited after the refresh also shows as wrong. Read only.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+  </parameters>
+  <sql id="month-table" db="target" timeout="600" export="full"><![CDATA[
+    SELECT month_label, lot_mult, mult_factor FROM opera.extract_mult_factor_table ORDER BY month_label
+  ]]></sql>
+  <sql id="tzt-products" db="target" timeout="600" export="full"><![CDATA[
+
+    SELECT invenio_product_code, bbg_product_code, lot_mult, murex_mult FROM opera.product_master_table
+    WHERE tenant_id = :tenant AND bbg_product_code = 'TZT'
+  ]]></sql>
+  <sql id="statement-cache" db="target" timeout="600" export="full"><![CDATA[
+
+    SELECT q.underlying, q.mult_now, q.mult_expected, count(*) AS row_count, count(DISTINCT q.trade_id) AS trades,
+           sum(CASE WHEN q.mult_now IS DISTINCT FROM q.mult_expected THEN 1 ELSE 0 END) AS wrong_rows,
+           sum(q.active_lots) AS active_lots,
+           sum((q.mult_expected - q.mult_now) * q.price * q.active_lots) AS value_gap_nc,
+           min(q.as_of) AS as_of_min, max(q.as_of) AS as_of_max
+    FROM (
+      SELECT c.underlying1_id AS underlying, c.mult_factor::double precision AS mult_now, em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(c.underlying1_id), 2) IN ('28','32','36','40') THEN 24 ELSE 0 END AS mult_expected,
+             c.trade_id, c.active_lots::double precision AS active_lots, c.settle_price::double precision AS price, c.value_date AS as_of
+      FROM opera.helper_client_statement_report_view_cache_table c
+      LEFT JOIN opera.extract_mult_factor_table em
+           ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(c.underlying1_id)), ' ', 1)), 1))
+      WHERE c.tenant_id = :tenant AND c.business_unit IN ('OGP','ogp')
+        AND c.underlying1_id LIKE '%TZT%'
+        AND c.value_date = (SELECT max(value_date) FROM opera.helper_client_statement_report_view_cache_table
+                            WHERE tenant_id = :tenant AND business_unit IN ('OGP','ogp'))
+    ) q
+    GROUP BY q.underlying, q.mult_now, q.mult_expected
+    ORDER BY q.underlying, q.mult_now
+  ]]></sql>
+  <sql id="recon-settle-snapshot" db="target" timeout="600" export="full"><![CDATA[
+
+    SELECT q.underlying, q.mult_now, q.mult_expected, count(*) AS row_count, count(DISTINCT q.trade_id) AS trades,
+           sum(CASE WHEN q.mult_now IS DISTINCT FROM q.mult_expected THEN 1 ELSE 0 END) AS wrong_rows,
+           sum(q.active_lots) AS active_lots,
+           sum((q.mult_expected - q.mult_now) * q.price * q.active_lots) AS value_gap_nc,
+           min(q.as_of) AS as_of_min, max(q.as_of) AS as_of_max
+    FROM (
+      SELECT s.underlying1_id AS underlying, h.mult_factor::double precision AS mult_now, em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(s.underlying1_id), 2) IN ('28','32','36','40') THEN 24 ELSE 0 END AS mult_expected,
+             h.trade_id, h.active_lots::double precision AS active_lots, h.settle_price::double precision AS price, h.settlement_date AS as_of
+      FROM opera.helper_settle_p_and_g_view_cache_table h
+      JOIN opera.cloned_security_info_table s
+           ON s.tenant_id = h.tenant_id AND s.business_unit = h.business_unit AND s.security_id = h.security_id
+      LEFT JOIN opera.extract_mult_factor_table em
+           ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(s.underlying1_id)), ' ', 1)), 1))
+      WHERE h.tenant_id = :tenant AND h.business_unit = 'OGP'
+        AND s.product_code IN (SELECT invenio_product_code FROM opera.product_master_table
+              WHERE tenant_id = :tenant AND bbg_product_code = 'TZT')
+        AND h.settlement_date = (SELECT max(settlement_date) FROM opera.helper_settle_p_and_g_view_cache_table
+                                 WHERE tenant_id = :tenant AND business_unit = 'OGP')
+    ) q
+    GROUP BY q.underlying, q.mult_now, q.mult_expected
+    ORDER BY q.underlying, q.mult_now
+  ]]></sql>
+  <sql id="recon-traders-snapshot" db="target" timeout="600" export="full"><![CDATA[
+
+    SELECT q.underlying, q.mult_now, q.mult_expected, count(*) AS row_count, count(DISTINCT q.trade_id) AS trades,
+           sum(CASE WHEN q.mult_now IS DISTINCT FROM q.mult_expected THEN 1 ELSE 0 END) AS wrong_rows,
+           sum(q.active_lots) AS active_lots,
+           sum((q.mult_expected - q.mult_now) * q.price * q.active_lots) AS value_gap_nc,
+           min(q.as_of) AS as_of_min, max(q.as_of) AS as_of_max
+    FROM (
+      SELECT s.underlying1_id AS underlying, h.mult_factor::double precision AS mult_now, em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(s.underlying1_id), 2) IN ('28','32','36','40') THEN 24 ELSE 0 END AS mult_expected,
+             h.trade_id, h.active_lots::double precision AS active_lots, h.traders_value::double precision AS price, h.settlement_date AS as_of
+      FROM opera.helper_traders_p_and_g_view_cache_table h
+      JOIN opera.cloned_security_info_table s
+           ON s.tenant_id = h.tenant_id AND s.business_unit = h.business_unit AND s.security_id = h.security_id
+      LEFT JOIN opera.extract_mult_factor_table em
+           ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(s.underlying1_id)), ' ', 1)), 1))
+      WHERE h.tenant_id = :tenant AND h.business_unit = 'OGP'
+        AND s.product_code IN (SELECT invenio_product_code FROM opera.product_master_table
+              WHERE tenant_id = :tenant AND bbg_product_code = 'TZT')
+        AND h.settlement_date = (SELECT max(settlement_date) FROM opera.helper_traders_p_and_g_view_cache_table
+                                 WHERE tenant_id = :tenant AND business_unit = 'OGP')
+    ) q
+    GROUP BY q.underlying, q.mult_now, q.mult_expected
+    ORDER BY q.underlying, q.mult_now
+  ]]></sql>
+  <sql id="deal-ticket-security-view" db="target" timeout="600" export="full"><![CDATA[
+
+    SELECT q.underlying, q.mult_now, q.mult_expected, count(*) AS row_count, count(DISTINCT q.trade_id) AS trades,
+           sum(CASE WHEN q.mult_now IS DISTINCT FROM q.mult_expected THEN 1 ELSE 0 END) AS wrong_rows,
+           sum(q.active_lots) AS active_lots,
+           sum((q.mult_expected - q.mult_now) * q.price * q.active_lots) AS value_gap_nc,
+           min(q.as_of) AS as_of_min, max(q.as_of) AS as_of_max
+    FROM (
+      SELECT d.p1_name AS underlying, d.mult_factor::double precision AS mult_now, em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(d.p1_name), 2) IN ('28','32','36','40') THEN 24 ELSE 0 END AS mult_expected,
+             d.trade_id, d.active_lots::double precision AS active_lots, d.settle_price::double precision AS price, d.value_date AS as_of
+      FROM opera.deal_ticket_security_info_table_view d
+      LEFT JOIN opera.extract_mult_factor_table em
+           ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(d.p1_name)), ' ', 1)), 1))
+      WHERE d.tenant_id = :tenant AND d.business_unit IN ('OGP','ogp') AND d.product_code = 'TZT'
+    ) q
+    GROUP BY q.underlying, q.mult_now, q.mult_expected
+    ORDER BY q.underlying, q.mult_now
+  ]]></sql>
+  <sql id="netting-pnl-view" db="target" timeout="600" export="full"><![CDATA[
+
+    SELECT q.underlying, q.mult_now, q.mult_expected, count(*) AS row_count, count(DISTINCT q.trade_id) AS trades,
+           sum(CASE WHEN q.mult_now IS DISTINCT FROM q.mult_expected THEN 1 ELSE 0 END) AS wrong_rows,
+           sum(q.active_lots) AS active_lots,
+           sum((q.mult_expected - q.mult_now) * q.price * q.active_lots) AS value_gap_nc,
+           min(q.as_of) AS as_of_min, max(q.as_of) AS as_of_max
+    FROM (
+      SELECT si.underlying1_id AS underlying, n.mult_factor::double precision AS mult_now, em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(si.underlying1_id), 2) IN ('28','32','36','40') THEN 24 ELSE 0 END AS mult_expected,
+             n.trade_id, n.active_lots::double precision AS active_lots, n.premium::double precision AS price, n.netting_date AS as_of
+      FROM opera.helper_netting_pnl_view n
+      JOIN (SELECT DISTINCT tenant_id, business_unit, trade_id, security_id FROM opera.cloned_deal_ticket_table
+            WHERE tenant_id = :tenant AND business_unit IN ('OGP','ogp') AND is_latest_version = 1) t
+           ON t.tenant_id = n.tenant_id AND t.business_unit = n.business_unit AND t.trade_id = n.trade_id
+      JOIN opera.security_info_table si
+           ON si.tenant_id = t.tenant_id AND si.business_unit = t.business_unit AND si.security_id = t.security_id
+      LEFT JOIN opera.extract_mult_factor_table em
+           ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(si.underlying1_id)), ' ', 1)), 1))
+      WHERE n.tenant_id = :tenant AND n.business_unit IN ('OGP','ogp') AND n.product_code = 'TZT'
+    ) q
+    GROUP BY q.underlying, q.mult_now, q.mult_expected
+    ORDER BY q.underlying, q.mult_now
+  ]]></sql>
+  <sql id="eod-monthend-view" db="target" timeout="600" export="full"><![CDATA[
+
+    SELECT q.underlying, q.mult_now, q.mult_expected, count(*) AS row_count, count(DISTINCT q.trade_id) AS trades,
+           sum(CASE WHEN q.mult_now IS DISTINCT FROM q.mult_expected THEN 1 ELSE 0 END) AS wrong_rows,
+           sum(q.active_lots) AS active_lots,
+           sum((q.mult_expected - q.mult_now) * q.price * q.active_lots) AS value_gap_nc,
+           min(q.as_of) AS as_of_min, max(q.as_of) AS as_of_max
+    FROM (
+      SELECT v.p1_name AS underlying, v.mult_factor::double precision AS mult_now, em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(v.p1_name), 2) IN ('28','32','36','40') THEN 24 ELSE 0 END AS mult_expected,
+             v.trade_id, v.active_lots::double precision AS active_lots, v.settle_price::double precision AS price, v.settlement_date AS as_of
+      FROM opera.helper_eod_monthend_report_view v
+      LEFT JOIN opera.extract_mult_factor_table em
+           ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(v.p1_name)), ' ', 1)), 1))
+      WHERE v.tenant_id = :tenant AND v.business_unit IN ('OGP','ogp') AND v.p1_name LIKE '%TZT%'
+    ) q
+    GROUP BY q.underlying, q.mult_now, q.mult_expected
+    ORDER BY q.underlying, q.mult_now
+  ]]></sql>
+  <sql id="settle-controls" db="target" timeout="600" export="full"><![CDATA[
+
+    SELECT q.product_kind, count(*) AS row_count,
+           sum(CASE WHEN q.lot_now IS DISTINCT FROM q.lot_expected THEN 1 ELSE 0 END) AS wrong_lot_mult,
+           sum(CASE WHEN q.mult_now IS DISTINCT FROM q.mult_expected THEN 1 ELSE 0 END) AS wrong_mult_factor,
+           max(q.as_of) AS as_of, max(q.published_at) AS published_at
+    FROM (
+      SELECT CASE WHEN pm.bbg_product_code = 'TZT' THEN 'TZT' ELSE 'OTHER' END AS product_kind,
+             h.lot_mult1::double precision AS lot_now, h.mult_factor::double precision AS mult_now,
+             CASE WHEN pm.bbg_product_code = 'TZT' THEN em.lot_mult + CASE WHEN em.month_label = 'G' AND right(rtrim(s.underlying1_id), 2) IN ('28','32','36','40') THEN 24 ELSE 0 END
+                  ELSE pm.lot_mult::double precision END AS lot_expected,
+             CASE WHEN pm.bbg_product_code = 'TZT' THEN em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(s.underlying1_id), 2) IN ('28','32','36','40') THEN 24 ELSE 0 END
+                  ELSE pm.murex_mult::double precision END AS mult_expected,
+             h.settlement_date AS as_of, h.published_at
+      FROM opera.helper_settle_p_and_g_view_cache_table h
+      JOIN opera.cloned_security_info_table s
+           ON s.tenant_id = h.tenant_id AND s.business_unit = h.business_unit AND s.security_id = h.security_id
+      LEFT JOIN opera.product_master_table pm
+           ON pm.tenant_id = s.tenant_id AND pm.invenio_product_code = s.product_code
+      LEFT JOIN opera.extract_mult_factor_table em
+           ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(s.underlying1_id)), ' ', 1)), 1))
+      WHERE h.tenant_id = :tenant AND h.business_unit = 'OGP'
+        AND h.settlement_date = (SELECT max(settlement_date) FROM opera.helper_settle_p_and_g_view_cache_table
+                                 WHERE tenant_id = :tenant AND business_unit = 'OGP')
+    ) q
+    GROUP BY q.product_kind
+    ORDER BY q.product_kind
+  ]]></sql>
+  <expect ref="settle-controls" rows="2" reason="TZT and other products must both be present, else the check is incomplete"/>
+  <expect ref="settle-controls" column="wrong_lot_mult" equals="0" each="true" reason="TZT = month hours, every other product = product master"/>
+  <expect ref="settle-controls" column="wrong_mult_factor" equals="0" each="true" reason="TZT = month hours, every other product = product master"/>
+  <sql id="traders-controls" db="target" timeout="600" export="full"><![CDATA[
+
+    SELECT q.product_kind, count(*) AS row_count,
+           sum(CASE WHEN q.lot_now IS DISTINCT FROM q.lot_expected THEN 1 ELSE 0 END) AS wrong_lot_mult,
+           sum(CASE WHEN q.mult_now IS DISTINCT FROM q.mult_expected THEN 1 ELSE 0 END) AS wrong_mult_factor,
+           max(q.as_of) AS as_of, max(q.published_at) AS published_at
+    FROM (
+      SELECT CASE WHEN pm.bbg_product_code = 'TZT' THEN 'TZT' ELSE 'OTHER' END AS product_kind,
+             h.lot_mult1::double precision AS lot_now, h.mult_factor::double precision AS mult_now,
+             CASE WHEN pm.bbg_product_code = 'TZT' THEN em.lot_mult + CASE WHEN em.month_label = 'G' AND right(rtrim(s.underlying1_id), 2) IN ('28','32','36','40') THEN 24 ELSE 0 END
+                  ELSE pm.lot_mult::double precision END AS lot_expected,
+             CASE WHEN pm.bbg_product_code = 'TZT' THEN em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(s.underlying1_id), 2) IN ('28','32','36','40') THEN 24 ELSE 0 END
+                  ELSE pm.murex_mult::double precision END AS mult_expected,
+             h.settlement_date AS as_of, h.published_at
+      FROM opera.helper_traders_p_and_g_view_cache_table h
+      JOIN opera.cloned_security_info_table s
+           ON s.tenant_id = h.tenant_id AND s.business_unit = h.business_unit AND s.security_id = h.security_id
+      LEFT JOIN opera.product_master_table pm
+           ON pm.tenant_id = s.tenant_id AND pm.invenio_product_code = s.product_code
+      LEFT JOIN opera.extract_mult_factor_table em
+           ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(s.underlying1_id)), ' ', 1)), 1))
+      WHERE h.tenant_id = :tenant AND h.business_unit = 'OGP'
+        AND h.settlement_date = (SELECT max(settlement_date) FROM opera.helper_traders_p_and_g_view_cache_table
+                                 WHERE tenant_id = :tenant AND business_unit = 'OGP')
+    ) q
+    GROUP BY q.product_kind
+    ORDER BY q.product_kind
+  ]]></sql>
+  <expect ref="traders-controls" rows="2" reason="TZT and other products must both be present, else the check is incomplete"/>
+  <expect ref="traders-controls" column="wrong_lot_mult" equals="0" each="true" reason="TZT = month hours, every other product = product master"/>
+  <expect ref="traders-controls" column="wrong_mult_factor" equals="0" each="true" reason="TZT = month hours, every other product = product master"/>
+  <expect ref="month-table" rows="12" reason="one row per month"/>
+  <expect ref="tzt-products" rows="&gt;=1"/>
+  <expect ref="statement-cache" rows="&gt;=1" reason="no rows means this output was not tested"/>
+  <expect ref="statement-cache" column="wrong_rows" equals="0" each="true" reason="TZT multiplier must be the hours of the contract month"/>
+  <expect ref="recon-settle-snapshot" rows="&gt;=1" reason="no rows means this output was not tested"/>
+  <expect ref="recon-settle-snapshot" column="wrong_rows" equals="0" each="true" reason="TZT multiplier must be the hours of the contract month"/>
+  <expect ref="recon-traders-snapshot" rows="&gt;=1" reason="no rows means this output was not tested"/>
+  <expect ref="recon-traders-snapshot" column="wrong_rows" equals="0" each="true" reason="TZT multiplier must be the hours of the contract month"/>
+  <expect ref="deal-ticket-security-view" rows="&gt;=1" reason="no rows means this output was not tested"/>
+  <expect ref="deal-ticket-security-view" column="wrong_rows" equals="0" each="true" reason="TZT multiplier must be the hours of the contract month"/>
+  <expect ref="netting-pnl-view" rows="&gt;=1" reason="no rows means this output was not tested"/>
+  <expect ref="netting-pnl-view" column="wrong_rows" equals="0" each="true" reason="TZT multiplier must be the hours of the contract month"/>
+  <expect ref="eod-monthend-view" rows="&gt;=1" reason="no rows means this output was not tested"/>
+  <expect ref="eod-monthend-view" column="wrong_rows" equals="0" each="true" reason="TZT multiplier must be the hours of the contract month"/>
+  <compress id="bundle" file="tzt-02-new-impact-ogp.zip"><include ref="month-table"/><include ref="tzt-products"/><include ref="statement-cache"/><include ref="recon-settle-snapshot"/><include ref="recon-traders-snapshot"/><include ref="deal-ticket-security-view"/><include ref="netting-pnl-view"/><include ref="eod-monthend-view"/><include ref="settle-controls"/><include ref="traders-controls"/></compress>
+</rules>

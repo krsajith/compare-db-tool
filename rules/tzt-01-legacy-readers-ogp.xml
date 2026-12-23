@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="tzt-01-legacy-readers-ogp">
+  <!--
+    Which legacy OGP outputs get the TZT month-hours multiplier? Follows extract_mult_factor_table_ogp through the views that read it,
+    and views that read those (4 levels). The last query shows for the statement, netting, VaR multiplier, cache and EOD objects what they read
+    and the text around their first mult_factor. Cache tables filled by a routine are not followed by the levels: read the routine rows.
+    Legacy only, read only. Rule tzt-03 compares the values themselves.
+  -->
+  <sql id="level1" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
+
+    SELECT table_name AS view_name
+    FROM information_schema.views
+    WHERE table_schema = 'dbsystemuat' AND RIGHT(table_name, 4) = '_ogp'
+      AND LOCATE('`extract_mult_factor_table_ogp`', view_definition) > 0
+    ORDER BY table_name
+  ]]></sql>
+  <sql id="level2" db="mysql-oprdb02" timeout="1800" uses="p=level1" export="full"><![CDATA[
+
+    SELECT DISTINCT o.table_name AS view_name, d.table_name AS reads_view
+    FROM information_schema.views o
+    JOIN information_schema.views d
+      ON d.table_schema = 'dbsystemuat' AND LOCATE(CONCAT('`', d.table_name, '`'), o.view_definition) > 0
+    WHERE o.table_schema = 'dbsystemuat' AND RIGHT(o.table_name, 4) = '_ogp'
+      AND d.table_name IN (:p.view_name[])
+  ]]></sql>
+  <sql id="level3" db="mysql-oprdb02" timeout="1800" uses="p=level2" export="full"><![CDATA[
+
+    SELECT DISTINCT o.table_name AS view_name, d.table_name AS reads_view
+    FROM information_schema.views o
+    JOIN information_schema.views d
+      ON d.table_schema = 'dbsystemuat' AND LOCATE(CONCAT('`', d.table_name, '`'), o.view_definition) > 0
+    WHERE o.table_schema = 'dbsystemuat' AND RIGHT(o.table_name, 4) = '_ogp'
+      AND d.table_name IN (:p.view_name[])
+  ]]></sql>
+  <sql id="level4" db="mysql-oprdb02" timeout="1800" uses="p=level3" export="full"><![CDATA[
+
+    SELECT DISTINCT o.table_name AS view_name, d.table_name AS reads_view
+    FROM information_schema.views o
+    JOIN information_schema.views d
+      ON d.table_schema = 'dbsystemuat' AND LOCATE(CONCAT('`', d.table_name, '`'), o.view_definition) > 0
+    WHERE o.table_schema = 'dbsystemuat' AND RIGHT(o.table_name, 4) = '_ogp'
+      AND d.table_name IN (:p.view_name[])
+  ]]></sql>
+  <sql id="statement-netting-var-objects" db="mysql-oprdb02" timeout="1800" export="full"><![CDATA[
+
+    SELECT x.object_kind, x.object_name,
+           LOCATE('extract_mult_factor', x.d) > 0 AS reads_tzt_table,
+           LOCATE('settle_pricing_and_traders_pricing', x.d) > 0 AS reads_pricing_view,
+           LOCATE('deal_ticket_security_info', x.d) > 0 AS reads_deal_ticket_view,
+           LOCATE('var_mult_factor', x.d) > 0 AS reads_var_mult_view,
+           LOCATE('murex_mult', x.d) > 0 AS uses_murex_mult,
+           SUBSTRING(x.d, GREATEST(LOCATE('mult_factor', x.d) - 200, 1), 500) AS mult_factor_snippet
+    FROM (
+      SELECT 'VIEW' AS object_kind, table_name AS object_name, LOWER(view_definition) AS d
+      FROM information_schema.views WHERE table_schema = 'dbsystemuat' AND RIGHT(table_name, 4) = '_ogp'
+      UNION ALL
+      SELECT routine_type, routine_name, LOWER(routine_definition)
+      FROM information_schema.routines WHERE routine_schema = 'dbsystemuat' AND RIGHT(routine_name, 4) = '_ogp'
+    ) x
+    WHERE x.object_name LIKE '%client_statement%' OR x.object_name LIKE '%netting%' OR x.object_name LIKE '%var_mult%'
+       OR x.object_name LIKE '%cache_table%' OR x.object_name LIKE '%eod%'
+    ORDER BY x.object_name
+  ]]></sql>
+  <expect ref="level1" rows="3" reason="gap-12 found three views that read the month table"/>
+  <expect ref="level2" rows="&gt;=0"/>
+  <expect ref="level3" rows="&gt;=0"/>
+  <expect ref="level4" rows="&gt;=0"/>
+  <expect ref="statement-netting-var-objects" rows="&gt;=1" reason="legacy OGP statement and netting objects exist"/>
+  <compress id="bundle" file="tzt-01-legacy-readers-ogp.zip"><include ref="level1"/><include ref="level2"/><include ref="level3"/><include ref="level4"/><include ref="statement-netting-var-objects"/></compress>
+</rules>
