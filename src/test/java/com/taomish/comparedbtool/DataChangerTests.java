@@ -231,6 +231,15 @@ class DataChangerTests {
         assertThat(risk.get("g")).as("words inside a string literal are not statements").isEmpty();
     }
 
+    /** A function body has apostrophes in comments, so one "literal" can be thousands of characters long. */
+    @Test void longLiteralDoesNotOverflowTheStack() {
+        DataChanger.Step s = new DataChanger.Step();
+        s.id = "fn"; s.action = "sql";
+        s.sql = "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $f$ BEGIN PERFORM '" + "x".repeat(200_000) + "'; END $f$";
+        assertThat(DataChanger.riskReasons(s)).anyMatch(x -> x.contains("create"));
+        assertThat(Chaining.strip("SELECT '" + "x".repeat(200_000) + "' AS a")).isEqualTo("SELECT '' AS a");
+    }
+
     private Path rawNoScope(String name, String extra) throws Exception {
         return write(name, """
             {"name": "%s", "db": "test", %s

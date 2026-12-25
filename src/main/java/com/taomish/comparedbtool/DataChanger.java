@@ -36,7 +36,7 @@ public final class DataChanger {
     private static final JsonMapper JSON = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
     private static final Set<String> ACTIONS = Set.of("update", "delete", "sql");
     private static final Set<String> EXPECT_KEYS = Set.of("targetBefore", "affected", "targetAfter");
-    private static final Pattern LITERAL = Pattern.compile("'(?:[^']|'')*'");
+    private static final Pattern LITERAL = Pattern.compile("'[^']*'");
     private static final Pattern DDL = Pattern.compile("\\b(drop|alter|create|truncate|grant|revoke|copy|call|do|execute|merge|vacuum|lock)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern WRITE_WORD = Pattern.compile("\\b(insert|update|delete)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern FIRST_WORD = Pattern.compile("^\\s*([A-Za-z]+)");

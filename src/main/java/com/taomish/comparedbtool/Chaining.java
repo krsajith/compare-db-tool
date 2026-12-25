@@ -255,7 +255,7 @@ final class Chaining {
 
     /** The SQL without string literals, quoted identifiers and comments. */
     static String strip(String sql) {
-        return sql.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("--[^\\n]*", " ").replaceAll("'(?:[^']|'')*'", "''").replaceAll("\"(?:[^\"]|\"\")*\"", "\"\"");
+        return sql.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("--[^\\n]*", " ").replaceAll("'[^']*'", "''").replaceAll("\"[^\"]*\"", "\"\"");
     }
 
     // ------------------------------------------------------------------ values from CSV text
