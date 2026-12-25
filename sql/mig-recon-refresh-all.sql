@@ -15,7 +15,7 @@
 -- Views: SETTLE_PRICING for every BU; SETTLE_ACTUAL_PRICING for GPC, RBA, RBC, RMC when they have actual values;
 -- TRADERS_PRICING for BUs that have trader values on the value date. Edit  views  below to restrict.
 --
--- HOW TO RUN (DBeaver connected to the database you mean, Output tab open). The connection MUST be in AUTO-COMMIT mode (toolbar: Auto):
+-- HOW TO RUN (DBeaver with the Output tab open, or pgAdmin: F5, Messages tab; connected to the database you mean). The connection MUST be in AUTO-COMMIT mode (toolbar: Auto):
 --   in manual-commit mode fix mode stops with 'invalid transaction termination' before building anything.
 --   1. Run the whole file as a script (Alt+X). Default = check only: it lists NEW / STALE per BU and view and changes nothing.
 --   2. Test on one small BU first: set only_bu := 'PF6' and fix := true, run, look at the notices. Then fix := true with only_bu NULL.
@@ -24,12 +24,7 @@
 --   It refuses to start while latest_active_lot differs (run mig-lal-check-and-fix.sql first) and stops if the app is refreshing.
 --   Slow: CFS settle 10-15 min, so a full run takes hours. Run in a quiet window; it can be stopped and restarted.
 -- =====================================================================================
-SET statement_timeout = 0;
-SET lock_timeout = '30s';
-SET work_mem = '256MB';
-SET synchronous_commit = off;
-SET search_path TO opera, public;
-
+-- One single statement on purpose: pgAdmin sends a file with several statements as one transaction, and then COMMIT is not allowed.
 DO $$
 DECLARE
   fix      boolean := false;   -- false = check only, true = check and build
@@ -41,6 +36,11 @@ DECLARE
   v_vt text; v_state text; v_run uuid; v_rows bigint; v_cnt bigint; v_tbl text; v_plan jsonb; v_key text; v_t timestamptz;
   bad int; n_new int := 0; n_stale int := 0; n_ok int := 0; n_skip int := 0; n_done int := 0; n_force int := 0; n_fail int := 0;
 BEGIN
+  IF fix AND current_setting('statement_timeout') <> '0' THEN
+    RAISE EXCEPTION 'statement_timeout is %. Run this line alone in the same tab first:  SET statement_timeout = 0;  Nothing was changed.', current_setting('statement_timeout');
+  END IF;
+  PERFORM set_config('lock_timeout', '30s', false), set_config('work_mem', '256MB', false),
+          set_config('synchronous_commit', 'off', false), set_config('search_path', 'opera, public', false);
   RAISE NOTICE 'Database: % @ %  (fix = %, only_bu = %)', current_database(), coalesce(inet_server_addr()::text, 'local') || ':' || inet_server_port(), fix, coalesce(only_bu, 'all');
   RAISE NOTICE 'rebuild_tag = %. Settle builder installed now: %', coalesce(rebuild_tag, 'none'),
     CASE WHEN EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'opera'::regnamespace AND proname = 'recon_materialize_settle' AND position('extract_mult_factor_table' IN prosrc) > 0)
@@ -56,7 +56,7 @@ BEGIN
 
   IF fix THEN
     -- fix mode commits after each BU and view. This COMMIT is a test run: if it fails, nothing has been built yet.
-    RAISE NOTICE 'Fix mode. If the next line is "invalid transaction termination": DBeaver is in manual-commit mode. Switch to Auto-commit (toolbar) and run again.';
+    RAISE NOTICE 'Fix mode. If the next line is "invalid transaction termination": turn on Auto commit (DBeaver toolbar, pgAdmin Execute options) and run this DO block alone, with no other statement.';
     COMMIT;
   END IF;
 
