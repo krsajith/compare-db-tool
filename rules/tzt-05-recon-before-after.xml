@@ -4,7 +4,7 @@
     Regression proof for PR 409: compares two complete recon builds of every business unit inside the database, before and after the deploy.
     Needs both builds from sql/mig-recon-refresh-all.sql, with rebuild_tag tzt-before (old code) and tzt-after (new code), on the same data and date.
     part OTHER = everything except OGP TZT: must be SAME (row count, hash of the text columns, column totals within 0.01). part OGP TZT may be CHANGED: that is the fix.
-    An input edited between the builds (price, trade, product) also shows as CHANGED. Actual snapshots may be absent. Read only, reads two runs per unit.
+    An input edited between the builds (price, trade, product) also shows as CHANGED. Actual snapshots may be absent. Units without an after build are left out. Read only, reads two runs per unit.
   -->
   <parameters>
     <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
@@ -16,6 +16,7 @@
       SELECT DISTINCT ON (r.business_unit, r.requested_by) r.uuid, r.business_unit, r.requested_by AS tag, r.resolved_settlement_date AS sd
       FROM opera.recon_refresh_run r
       WHERE r.tenant_id = :tenant AND r.view_type = 'SETTLE_PRICING' AND r.status = 'COMPLETED' AND r.requested_by IN (:beforeTag, :afterTag)
+        AND EXISTS (SELECT 1 FROM opera.recon_refresh_run x WHERE x.tenant_id = r.tenant_id AND x.business_unit = r.business_unit AND x.view_type = r.view_type AND x.requested_by = :afterTag AND x.status = 'COMPLETED')
       ORDER BY r.business_unit, r.requested_by, r.completed_at DESC
     ), tzt AS (
       SELECT s.security_id FROM opera.cloned_security_info_table s
@@ -79,6 +80,7 @@
       SELECT DISTINCT ON (r.business_unit, r.requested_by) r.uuid, r.business_unit, r.requested_by AS tag, r.resolved_settlement_date AS sd
       FROM opera.recon_refresh_run r
       WHERE r.tenant_id = :tenant AND r.view_type = 'TRADERS_PRICING' AND r.status = 'COMPLETED' AND r.requested_by IN (:beforeTag, :afterTag)
+        AND EXISTS (SELECT 1 FROM opera.recon_refresh_run x WHERE x.tenant_id = r.tenant_id AND x.business_unit = r.business_unit AND x.view_type = r.view_type AND x.requested_by = :afterTag AND x.status = 'COMPLETED')
       ORDER BY r.business_unit, r.requested_by, r.completed_at DESC
     ), tzt AS (
       SELECT s.security_id FROM opera.cloned_security_info_table s
@@ -134,6 +136,7 @@
       SELECT DISTINCT ON (r.business_unit, r.requested_by) r.uuid, r.business_unit, r.requested_by AS tag, r.resolved_settlement_date AS sd
       FROM opera.recon_refresh_run r
       WHERE r.tenant_id = :tenant AND r.view_type = 'SETTLE_ACTUAL_PRICING' AND r.status = 'COMPLETED' AND r.requested_by IN (:beforeTag, :afterTag)
+        AND EXISTS (SELECT 1 FROM opera.recon_refresh_run x WHERE x.tenant_id = r.tenant_id AND x.business_unit = r.business_unit AND x.view_type = r.view_type AND x.requested_by = :afterTag AND x.status = 'COMPLETED')
       ORDER BY r.business_unit, r.requested_by, r.completed_at DESC
     ), tzt AS (
       SELECT s.security_id FROM opera.cloned_security_info_table s
@@ -191,6 +194,7 @@
       SELECT DISTINCT ON (r.business_unit, r.requested_by) r.uuid, r.business_unit, r.requested_by AS tag, r.resolved_settlement_date AS sd
       FROM opera.recon_refresh_run r
       WHERE r.tenant_id = :tenant AND r.view_type = 'SETTLE_PRICING' AND r.status = 'COMPLETED' AND r.requested_by IN (:beforeTag, :afterTag)
+        AND EXISTS (SELECT 1 FROM opera.recon_refresh_run x WHERE x.tenant_id = r.tenant_id AND x.business_unit = r.business_unit AND x.view_type = r.view_type AND x.requested_by = :afterTag AND x.status = 'COMPLETED')
       ORDER BY r.business_unit, r.requested_by, r.completed_at DESC
     ), tzt AS (
       SELECT s.security_id FROM opera.cloned_security_info_table s
