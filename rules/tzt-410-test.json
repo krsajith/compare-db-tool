@@ -1,0 +1,68 @@
+{
+  "name": "tzt-410-test",
+  "db": "target",
+  "backupSchema": "parity_work",
+  "ticket": "OGP-TZT",
+  "description": "TEST for PR 410, preview only: --apply is refused because the steps have no expect. Checks the deal ticket view on the live OGP TZT trades. DEV has no netted OGP TZT trade, so one trade per TZT contract is marked fully_netted inside the transaction, the real netting view and function are checked, and everything is rolled back.",
+  "steps": [
+    {
+      "id": "net-one-trade-per-contract",
+      "action": "sql",
+      "sql": "UPDATE opera.cloned_deal_ticket_table SET netting_status = 'fully_netted', netting_date = CURRENT_DATE\nWHERE tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND business_unit = 'OGP' AND is_latest_version = 1 AND trade_id IN (\n  SELECT DISTINCT ON (s.underlying1_id) c.trade_id\n  FROM opera.cloned_deal_ticket_table c\n  JOIN opera.security_info_table s ON s.tenant_id = c.tenant_id AND s.business_unit = c.business_unit AND s.security_id = c.security_id\n  JOIN opera.product_master_table pm ON pm.tenant_id = s.tenant_id AND pm.invenio_product_code = s.product_code\n  WHERE c.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND c.business_unit = 'OGP' AND c.is_latest_version = 1 AND pm.bbg_product_code = 'TZT'\n  ORDER BY s.underlying1_id, abs(c.active_lots) DESC NULLS LAST, c.trade_id)",
+      "preconditions": [
+        {
+          "sql": "SELECT (SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'opera'::regnamespace AND p.proname = 'fn_netting_pnl_report' AND position('extract_mult_factor_table' IN p.prosrc) > 0) + (SELECT count(*) FROM pg_views v WHERE v.schemaname = 'opera' AND v.viewname IN ('helper_netting_pnl_view', 'deal_ticket_security_info_table_view') AND position('extract_mult_factor_table' IN v.definition) > 0)",
+          "expect": "3",
+          "reason": "PR 410 is installed: netting view, netting function, deal ticket view"
+        },
+        {
+          "sql": "WITH d AS MATERIALIZED (SELECT v.trade_id, v.product_code, v.invenio_product_code, v.p1_name, v.mult_factor FROM opera.deal_ticket_security_info_table_view v WHERE v.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND v.business_unit = 'OGP') SELECT count(*) FROM d WHERE d.product_code = 'TZT'",
+          "expect": ">=1",
+          "reason": "deal ticket: OGP TZT trades found"
+        },
+        {
+          "sql": "WITH d AS MATERIALIZED (SELECT v.trade_id, v.product_code, v.invenio_product_code, v.p1_name, v.mult_factor FROM opera.deal_ticket_security_info_table_view v WHERE v.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND v.business_unit = 'OGP') SELECT count(*) FROM d LEFT JOIN opera.extract_mult_factor_table em ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(d.p1_name)), ' ', 1)), 1)) WHERE d.product_code = 'TZT' AND d.mult_factor IS DISTINCT FROM (em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(d.p1_name), 2) IN ('28', '32', '36', '40') THEN 24 ELSE 0 END)",
+          "expect": "0",
+          "reason": "deal ticket: TZT rows whose multiplier is not the hours of the month"
+        },
+        {
+          "sql": "WITH d AS MATERIALIZED (SELECT v.trade_id, v.product_code, v.invenio_product_code, v.p1_name, v.mult_factor FROM opera.deal_ticket_security_info_table_view v WHERE v.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND v.business_unit = 'OGP') SELECT count(*) FROM d x WHERE x.product_code <> 'TZT' AND NOT EXISTS (SELECT 1 FROM opera.product_master_table pm WHERE pm.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND pm.bbg_product_code = x.product_code AND pm.murex_mult IS NOT DISTINCT FROM x.mult_factor)",
+          "expect": "0",
+          "reason": "deal ticket: rows of other products whose multiplier changed"
+        }
+      ]
+    },
+    {
+      "id": "check-netting",
+      "action": "sql",
+      "sql": "SET LOCAL lock_timeout = 0",
+      "preconditions": [
+        {
+          "sql": "WITH n AS MATERIALIZED (SELECT v.trade_id, v.product_code, v.active_lots, v.premium, v.mult_factor, v.original_premium_paid FROM opera.helper_netting_pnl_view v WHERE v.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND v.business_unit = 'OGP'), t AS MATERIALIZED (SELECT DISTINCT c.trade_id, s.underlying1_id FROM opera.cloned_deal_ticket_table c JOIN opera.security_info_table s ON s.tenant_id = c.tenant_id AND s.business_unit = c.business_unit AND s.security_id = c.security_id JOIN opera.product_master_table pm ON pm.tenant_id = s.tenant_id AND pm.invenio_product_code = s.product_code WHERE c.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND c.business_unit = 'OGP' AND c.is_latest_version = 1 AND pm.bbg_product_code = 'TZT') SELECT count(*) FROM n WHERE n.product_code = 'TZT'",
+          "expect": ">=1",
+          "reason": "netting: OGP TZT rows found (one per contract)"
+        },
+        {
+          "sql": "WITH n AS MATERIALIZED (SELECT v.trade_id, v.product_code, v.active_lots, v.premium, v.mult_factor, v.original_premium_paid FROM opera.helper_netting_pnl_view v WHERE v.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND v.business_unit = 'OGP'), t AS MATERIALIZED (SELECT DISTINCT c.trade_id, s.underlying1_id FROM opera.cloned_deal_ticket_table c JOIN opera.security_info_table s ON s.tenant_id = c.tenant_id AND s.business_unit = c.business_unit AND s.security_id = c.security_id JOIN opera.product_master_table pm ON pm.tenant_id = s.tenant_id AND pm.invenio_product_code = s.product_code WHERE c.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND c.business_unit = 'OGP' AND c.is_latest_version = 1 AND pm.bbg_product_code = 'TZT') SELECT count(*) FROM n JOIN t ON t.trade_id = n.trade_id LEFT JOIN opera.extract_mult_factor_table em ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(t.underlying1_id)), ' ', 1)), 1)) WHERE n.product_code = 'TZT' AND n.mult_factor IS DISTINCT FROM (em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(t.underlying1_id), 2) IN ('28', '32', '36', '40') THEN 24 ELSE 0 END)",
+          "expect": "0",
+          "reason": "netting: TZT rows whose multiplier is not the hours of the month"
+        },
+        {
+          "sql": "WITH n AS MATERIALIZED (SELECT v.trade_id, v.product_code, v.active_lots, v.premium, v.mult_factor, v.original_premium_paid FROM opera.helper_netting_pnl_view v WHERE v.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND v.business_unit = 'OGP'), t AS MATERIALIZED (SELECT DISTINCT c.trade_id, s.underlying1_id FROM opera.cloned_deal_ticket_table c JOIN opera.security_info_table s ON s.tenant_id = c.tenant_id AND s.business_unit = c.business_unit AND s.security_id = c.security_id JOIN opera.product_master_table pm ON pm.tenant_id = s.tenant_id AND pm.invenio_product_code = s.product_code WHERE c.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND c.business_unit = 'OGP' AND c.is_latest_version = 1 AND pm.bbg_product_code = 'TZT') SELECT count(*) FROM n JOIN t ON t.trade_id = n.trade_id LEFT JOIN opera.extract_mult_factor_table em ON em.month_label = upper(left(reverse(split_part(reverse(rtrim(t.underlying1_id)), ' ', 1)), 1)) WHERE n.product_code = 'TZT' AND abs(n.original_premium_paid + n.premium * n.active_lots * (em.mult_factor + CASE WHEN em.month_label = 'G' AND right(rtrim(t.underlying1_id), 2) IN ('28', '32', '36', '40') THEN 24 ELSE 0 END)) > 0.001",
+          "expect": "0",
+          "reason": "netting: TZT rows whose premium paid does not use the month hours"
+        },
+        {
+          "sql": "WITH n AS MATERIALIZED (SELECT v.trade_id, v.product_code, v.active_lots, v.premium, v.mult_factor, v.original_premium_paid FROM opera.helper_netting_pnl_view v WHERE v.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND v.business_unit = 'OGP'), t AS MATERIALIZED (SELECT DISTINCT c.trade_id, s.underlying1_id FROM opera.cloned_deal_ticket_table c JOIN opera.security_info_table s ON s.tenant_id = c.tenant_id AND s.business_unit = c.business_unit AND s.security_id = c.security_id JOIN opera.product_master_table pm ON pm.tenant_id = s.tenant_id AND pm.invenio_product_code = s.product_code WHERE c.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND c.business_unit = 'OGP' AND c.is_latest_version = 1 AND pm.bbg_product_code = 'TZT') SELECT count(*) FROM n x WHERE x.product_code <> 'TZT' AND NOT EXISTS (SELECT 1 FROM opera.product_master_table pm WHERE pm.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND pm.bbg_product_code = x.product_code AND pm.murex_mult IS NOT DISTINCT FROM x.mult_factor)",
+          "expect": "0",
+          "reason": "netting: rows of other products whose multiplier changed"
+        },
+        {
+          "sql": "SELECT count(*) FROM ((SELECT * FROM opera.fn_netting_pnl_report('227cd5f5-4498-4dba-bda9-05b8edc41113', 'OGP') EXCEPT ALL SELECT * FROM opera.helper_netting_pnl_view v WHERE v.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND v.business_unit = 'OGP') UNION ALL (SELECT * FROM opera.helper_netting_pnl_view v WHERE v.tenant_id = '227cd5f5-4498-4dba-bda9-05b8edc41113' AND v.business_unit = 'OGP' EXCEPT ALL SELECT * FROM opera.fn_netting_pnl_report('227cd5f5-4498-4dba-bda9-05b8edc41113', 'OGP'))) x",
+          "expect": "0",
+          "reason": "netting: rows that differ between the function (report) and the view"
+        }
+      ]
+    }
+  ]
+}
