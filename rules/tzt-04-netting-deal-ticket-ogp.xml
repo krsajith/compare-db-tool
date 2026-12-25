@@ -4,6 +4,7 @@
     PR 410 (netting P&L and deal ticket views): are the OGP TZT multipliers the hours of the contract month after the deploy?
     No refresh is needed, both are live views. Before PR 410 is deployed this rule fails for every month that does not have 744 hours.
     Merge PR 410 only when rule tzt-01 shows that legacy reads the month table in these two views. Read only.
+    netting-totals and deal-ticket-totals: all OGP products. Between the before and after run only TZT may change.
   -->
   <parameters>
     <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
@@ -52,10 +53,18 @@
     GROUP BY q.underlying, q.mult_now, q.mult_expected
     ORDER BY q.underlying, q.mult_now
   ]]></sql>
+  <sql id="netting-totals" db="target" timeout="600" export="full"><![CDATA[
+    SELECT v.product_code, count(*) AS row_count, count(DISTINCT v.trade_id) AS trades, sum(v.mult_factor::numeric) AS mult_factor_total, sum(v.original_premium_paid::numeric) AS original_premium_paid
+    FROM opera.helper_netting_pnl_view v WHERE v.tenant_id = :tenant AND v.business_unit = 'OGP' GROUP BY v.product_code ORDER BY v.product_code
+  ]]></sql>
+  <sql id="deal-ticket-totals" db="target" timeout="600" export="full"><![CDATA[
+    SELECT v.product_code, count(*) AS row_count, count(DISTINCT v.trade_id) AS trades, sum(v.mult_factor::numeric) AS mult_factor_total, sum(v.active_lots::numeric) AS active_lots
+    FROM opera.deal_ticket_security_info_table_view v WHERE v.tenant_id = :tenant AND v.business_unit = 'OGP' GROUP BY v.product_code ORDER BY v.product_code
+  ]]></sql>
   <expect ref="month-table" rows="12" reason="one row per month"/>
   <expect ref="netting-pnl-view" rows="&gt;=1" reason="no rows means this output was not tested"/>
   <expect ref="netting-pnl-view" column="wrong_rows" equals="0" each="true" reason="TZT multiplier must be the hours of the contract month"/>
   <expect ref="deal-ticket-security-view" rows="&gt;=1" reason="no rows means this output was not tested"/>
   <expect ref="deal-ticket-security-view" column="wrong_rows" equals="0" each="true" reason="TZT multiplier must be the hours of the contract month"/>
-  <compress id="bundle" file="tzt-04-netting-deal-ticket-ogp.zip"><include ref="month-table"/><include ref="netting-pnl-view"/><include ref="deal-ticket-security-view"/></compress>
+  <compress id="bundle" file="tzt-04-netting-deal-ticket-ogp.zip"><include ref="month-table"/><include ref="netting-pnl-view"/><include ref="deal-ticket-security-view"/><include ref="netting-totals"/><include ref="deal-ticket-totals"/></compress>
 </rules>

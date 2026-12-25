@@ -1,0 +1,221 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="tzt-05-recon-before-after">
+  <!--
+    Regression proof for PR 409: compares two complete recon builds of every business unit inside the database, before and after the deploy.
+    Needs both builds from sql/mig-recon-refresh-all.sql, with rebuild_tag tzt-before (old code) and tzt-after (new code), on the same data and date.
+    part OTHER = everything except OGP TZT: must be SAME (row count, hash of the text columns, column totals within 0.01). part OGP TZT may be CHANGED: that is the fix.
+    An input edited between the builds (price, trade, product) also shows as CHANGED. Actual snapshots may be absent. Read only, reads two runs per unit.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="beforeTag" type="string" value="tzt-before"/>
+    <param name="afterTag" type="string" value="tzt-after"/>
+  </parameters>
+  <sql id="settle" db="target" timeout="1800" export="full"><![CDATA[
+    WITH runs AS (
+      SELECT DISTINCT ON (r.business_unit, r.requested_by) r.uuid, r.business_unit, r.requested_by AS tag, r.resolved_settlement_date AS sd
+      FROM opera.recon_refresh_run r
+      WHERE r.tenant_id = :tenant AND r.view_type = 'SETTLE_PRICING' AND r.status = 'COMPLETED' AND r.requested_by IN (:beforeTag, :afterTag)
+      ORDER BY r.business_unit, r.requested_by, r.completed_at DESC
+    ), tzt AS (
+      SELECT s.security_id FROM opera.cloned_security_info_table s
+      JOIN opera.product_master_table pm ON pm.tenant_id = s.tenant_id AND pm.invenio_product_code = s.product_code
+      WHERE s.tenant_id = :tenant AND s.business_unit = 'OGP' AND pm.bbg_product_code = 'TZT' AND s.security_id IS NOT NULL
+    ), agg AS (
+      SELECT r.business_unit, r.tag, r.sd,
+             CASE WHEN h.business_unit = 'OGP' AND h.security_id IN (SELECT security_id FROM tzt) THEN 'OGP TZT' ELSE 'OTHER' END AS part,
+             count(*) AS row_count,
+             sum(hashtextextended(concat_ws('|', h.trade_id, h.security_id, h.product_code, h.deal_status, h.currency, h.maturity_date, h.p1_name, h.p2_name), 0)::numeric) AS key_hash,
+             coalesce(sum(nullif(h.active_lots, 'NaN')::numeric), 0) AS active_lots,
+             coalesce(sum(nullif(h.original_lots, 'NaN')::numeric), 0) AS original_lots,
+             coalesce(sum(nullif(h.lot_mult1, 'NaN')::numeric), 0) AS lot_mult1,
+             coalesce(sum(nullif(h.mult_factor, 'NaN')::numeric), 0) AS mult_factor,
+             coalesce(sum(nullif(h.curr_mult1, 'NaN')::numeric), 0) AS curr_mult1,
+             coalesce(sum(nullif(h.current_premium, 'NaN')::numeric), 0) AS current_premium,
+             coalesce(sum(nullif(h.settle_price, 'NaN')::numeric), 0) AS settle_price,
+             coalesce(sum(nullif(h.mtm_nc, 'NaN')::numeric), 0) AS mtm_nc,
+             coalesce(sum(nullif(h.mtm_usd, 'NaN')::numeric), 0) AS mtm_usd,
+             coalesce(sum(nullif(h.cumulative_mtm_usd, 'NaN')::numeric), 0) AS cumulative_mtm_usd,
+             coalesce(sum(nullif(h.realised_mtm_usd, 'NaN')::numeric), 0) AS realised_mtm_usd,
+             coalesce(sum(nullif(h.unrealised_mtm_usd, 'NaN')::numeric), 0) AS unrealised_mtm_usd,
+             coalesce(sum(nullif(h.market_value, 'NaN')::numeric), 0) AS market_value,
+             coalesce(sum(nullif(h.premium_paid, 'NaN')::numeric), 0) AS premium_paid,
+             coalesce(sum(nullif(h.settle_delta_1, 'NaN')::numeric), 0) AS settle_delta_1,
+             coalesce(sum(nullif(h.settle_gamma_11, 'NaN')::numeric), 0) AS settle_gamma_11,
+             coalesce(sum(nullif(h.settle_vega_1, 'NaN')::numeric), 0) AS settle_vega_1,
+             coalesce(sum(nullif(h.settle_theta, 'NaN')::numeric), 0) AS settle_theta
+      FROM runs r
+      JOIN opera.recon_settle_snapshot h ON h.tenant_id = :tenant AND h.business_unit = r.business_unit AND h.settlement_date = r.sd AND h.run_id = r.uuid
+      GROUP BY 1, 2, 3, 4
+    ), b AS (SELECT * FROM agg WHERE tag = :beforeTag), a AS (SELECT * FROM agg WHERE tag = :afterTag), j AS (
+    SELECT coalesce(b.business_unit, a.business_unit) AS business_unit, coalesce(b.part, a.part) AS part,
+           CASE WHEN a.tag IS NULL THEN 'NOT BUILT AFTER' WHEN b.tag IS NULL THEN 'NOT BUILT BEFORE' WHEN a.sd <> b.sd THEN 'DIFFERENT DATE'
+                WHEN a.row_count <> b.row_count OR a.key_hash <> b.key_hash OR abs(b.active_lots - a.active_lots) > 0.01 OR abs(b.original_lots - a.original_lots) > 0.01 OR abs(b.lot_mult1 - a.lot_mult1) > 0.01 OR abs(b.mult_factor - a.mult_factor) > 0.01 OR abs(b.curr_mult1 - a.curr_mult1) > 0.01 OR abs(b.current_premium - a.current_premium) > 0.01 OR abs(b.settle_price - a.settle_price) > 0.01 OR abs(b.mtm_nc - a.mtm_nc) > 0.01 OR abs(b.mtm_usd - a.mtm_usd) > 0.01 OR abs(b.cumulative_mtm_usd - a.cumulative_mtm_usd) > 0.01 OR abs(b.realised_mtm_usd - a.realised_mtm_usd) > 0.01 OR abs(b.unrealised_mtm_usd - a.unrealised_mtm_usd) > 0.01 OR abs(b.market_value - a.market_value) > 0.01 OR abs(b.premium_paid - a.premium_paid) > 0.01 OR abs(b.settle_delta_1 - a.settle_delta_1) > 0.01 OR abs(b.settle_gamma_11 - a.settle_gamma_11) > 0.01 OR abs(b.settle_vega_1 - a.settle_vega_1) > 0.01 OR abs(b.settle_theta - a.settle_theta) > 0.01 THEN 'CHANGED' ELSE 'SAME' END AS result,
+           b.sd AS date_before, a.sd AS date_after, b.row_count AS rows_before, a.row_count AS rows_after,
+           b.active_lots AS active_lots_before, a.active_lots AS active_lots_after,
+           b.original_lots AS original_lots_before, a.original_lots AS original_lots_after,
+           b.lot_mult1 AS lot_mult1_before, a.lot_mult1 AS lot_mult1_after,
+           b.mult_factor AS mult_factor_before, a.mult_factor AS mult_factor_after,
+           b.curr_mult1 AS curr_mult1_before, a.curr_mult1 AS curr_mult1_after,
+           b.current_premium AS current_premium_before, a.current_premium AS current_premium_after,
+           b.settle_price AS settle_price_before, a.settle_price AS settle_price_after,
+           b.mtm_nc AS mtm_nc_before, a.mtm_nc AS mtm_nc_after,
+           b.mtm_usd AS mtm_usd_before, a.mtm_usd AS mtm_usd_after,
+           b.cumulative_mtm_usd AS cumulative_mtm_usd_before, a.cumulative_mtm_usd AS cumulative_mtm_usd_after,
+           b.realised_mtm_usd AS realised_mtm_usd_before, a.realised_mtm_usd AS realised_mtm_usd_after,
+           b.unrealised_mtm_usd AS unrealised_mtm_usd_before, a.unrealised_mtm_usd AS unrealised_mtm_usd_after,
+           b.market_value AS market_value_before, a.market_value AS market_value_after,
+           b.premium_paid AS premium_paid_before, a.premium_paid AS premium_paid_after,
+           b.settle_delta_1 AS settle_delta_1_before, a.settle_delta_1 AS settle_delta_1_after,
+           b.settle_gamma_11 AS settle_gamma_11_before, a.settle_gamma_11 AS settle_gamma_11_after,
+           b.settle_vega_1 AS settle_vega_1_before, a.settle_vega_1 AS settle_vega_1_after,
+           b.settle_theta AS settle_theta_before, a.settle_theta AS settle_theta_after
+    FROM b FULL JOIN a ON a.business_unit = b.business_unit AND a.part = b.part
+    )
+    SELECT CASE WHEN j.part = 'OTHER' AND j.result <> 'SAME' THEN 1 ELSE 0 END AS problem, j.* FROM j ORDER BY 1 DESC, j.business_unit, j.part
+  ]]></sql>
+  <sql id="traders" db="target" timeout="1800" export="full"><![CDATA[
+    WITH runs AS (
+      SELECT DISTINCT ON (r.business_unit, r.requested_by) r.uuid, r.business_unit, r.requested_by AS tag, r.resolved_settlement_date AS sd
+      FROM opera.recon_refresh_run r
+      WHERE r.tenant_id = :tenant AND r.view_type = 'TRADERS_PRICING' AND r.status = 'COMPLETED' AND r.requested_by IN (:beforeTag, :afterTag)
+      ORDER BY r.business_unit, r.requested_by, r.completed_at DESC
+    ), tzt AS (
+      SELECT s.security_id FROM opera.cloned_security_info_table s
+      JOIN opera.product_master_table pm ON pm.tenant_id = s.tenant_id AND pm.invenio_product_code = s.product_code
+      WHERE s.tenant_id = :tenant AND s.business_unit = 'OGP' AND pm.bbg_product_code = 'TZT' AND s.security_id IS NOT NULL
+    ), agg AS (
+      SELECT r.business_unit, r.tag, r.sd,
+             CASE WHEN h.business_unit = 'OGP' AND h.security_id IN (SELECT security_id FROM tzt) THEN 'OGP TZT' ELSE 'OTHER' END AS part,
+             count(*) AS row_count,
+             sum(hashtextextended(concat_ws('|', h.trade_id, h.security_id, h.product_code, h.deal_status, h.currency, h.maturity_date, h.p1_name, h.p2_name), 0)::numeric) AS key_hash,
+             coalesce(sum(nullif(h.active_lots, 'NaN')::numeric), 0) AS active_lots,
+             coalesce(sum(nullif(h.original_lots, 'NaN')::numeric), 0) AS original_lots,
+             coalesce(sum(nullif(h.lot_mult1, 'NaN')::numeric), 0) AS lot_mult1,
+             coalesce(sum(nullif(h.mult_factor, 'NaN')::numeric), 0) AS mult_factor,
+             coalesce(sum(nullif(h.curr_mult1, 'NaN')::numeric), 0) AS curr_mult1,
+             coalesce(sum(nullif(h.current_premium, 'NaN')::numeric), 0) AS current_premium,
+             coalesce(sum(nullif(h.traders_value, 'NaN')::numeric), 0) AS traders_value,
+             coalesce(sum(nullif(h.bv_nc, 'NaN')::numeric), 0) AS bv_nc,
+             coalesce(sum(nullif(h.bv_usd, 'NaN')::numeric), 0) AS bv_usd,
+             coalesce(sum(nullif(h.cumulative_bv_usd, 'NaN')::numeric), 0) AS cumulative_bv_usd,
+             coalesce(sum(nullif(h.traders_delta_1, 'NaN')::numeric), 0) AS traders_delta_1,
+             coalesce(sum(nullif(h.traders_gamma_11, 'NaN')::numeric), 0) AS traders_gamma_11,
+             coalesce(sum(nullif(h.traders_vega_1, 'NaN')::numeric), 0) AS traders_vega_1,
+             coalesce(sum(nullif(h.traders_theta, 'NaN')::numeric), 0) AS traders_theta
+      FROM runs r
+      JOIN opera.recon_traders_snapshot h ON h.tenant_id = :tenant AND h.business_unit = r.business_unit AND h.settlement_date = r.sd AND h.run_id = r.uuid
+      GROUP BY 1, 2, 3, 4
+    ), b AS (SELECT * FROM agg WHERE tag = :beforeTag), a AS (SELECT * FROM agg WHERE tag = :afterTag), j AS (
+    SELECT coalesce(b.business_unit, a.business_unit) AS business_unit, coalesce(b.part, a.part) AS part,
+           CASE WHEN a.tag IS NULL THEN 'NOT BUILT AFTER' WHEN b.tag IS NULL THEN 'NOT BUILT BEFORE' WHEN a.sd <> b.sd THEN 'DIFFERENT DATE'
+                WHEN a.row_count <> b.row_count OR a.key_hash <> b.key_hash OR abs(b.active_lots - a.active_lots) > 0.01 OR abs(b.original_lots - a.original_lots) > 0.01 OR abs(b.lot_mult1 - a.lot_mult1) > 0.01 OR abs(b.mult_factor - a.mult_factor) > 0.01 OR abs(b.curr_mult1 - a.curr_mult1) > 0.01 OR abs(b.current_premium - a.current_premium) > 0.01 OR abs(b.traders_value - a.traders_value) > 0.01 OR abs(b.bv_nc - a.bv_nc) > 0.01 OR abs(b.bv_usd - a.bv_usd) > 0.01 OR abs(b.cumulative_bv_usd - a.cumulative_bv_usd) > 0.01 OR abs(b.traders_delta_1 - a.traders_delta_1) > 0.01 OR abs(b.traders_gamma_11 - a.traders_gamma_11) > 0.01 OR abs(b.traders_vega_1 - a.traders_vega_1) > 0.01 OR abs(b.traders_theta - a.traders_theta) > 0.01 THEN 'CHANGED' ELSE 'SAME' END AS result,
+           b.sd AS date_before, a.sd AS date_after, b.row_count AS rows_before, a.row_count AS rows_after,
+           b.active_lots AS active_lots_before, a.active_lots AS active_lots_after,
+           b.original_lots AS original_lots_before, a.original_lots AS original_lots_after,
+           b.lot_mult1 AS lot_mult1_before, a.lot_mult1 AS lot_mult1_after,
+           b.mult_factor AS mult_factor_before, a.mult_factor AS mult_factor_after,
+           b.curr_mult1 AS curr_mult1_before, a.curr_mult1 AS curr_mult1_after,
+           b.current_premium AS current_premium_before, a.current_premium AS current_premium_after,
+           b.traders_value AS traders_value_before, a.traders_value AS traders_value_after,
+           b.bv_nc AS bv_nc_before, a.bv_nc AS bv_nc_after,
+           b.bv_usd AS bv_usd_before, a.bv_usd AS bv_usd_after,
+           b.cumulative_bv_usd AS cumulative_bv_usd_before, a.cumulative_bv_usd AS cumulative_bv_usd_after,
+           b.traders_delta_1 AS traders_delta_1_before, a.traders_delta_1 AS traders_delta_1_after,
+           b.traders_gamma_11 AS traders_gamma_11_before, a.traders_gamma_11 AS traders_gamma_11_after,
+           b.traders_vega_1 AS traders_vega_1_before, a.traders_vega_1 AS traders_vega_1_after,
+           b.traders_theta AS traders_theta_before, a.traders_theta AS traders_theta_after
+    FROM b FULL JOIN a ON a.business_unit = b.business_unit AND a.part = b.part
+    )
+    SELECT CASE WHEN j.part = 'OTHER' AND j.result <> 'SAME' THEN 1 ELSE 0 END AS problem, j.* FROM j ORDER BY 1 DESC, j.business_unit, j.part
+  ]]></sql>
+  <sql id="actual" db="target" timeout="1800" export="full"><![CDATA[
+    WITH runs AS (
+      SELECT DISTINCT ON (r.business_unit, r.requested_by) r.uuid, r.business_unit, r.requested_by AS tag, r.resolved_settlement_date AS sd
+      FROM opera.recon_refresh_run r
+      WHERE r.tenant_id = :tenant AND r.view_type = 'SETTLE_ACTUAL_PRICING' AND r.status = 'COMPLETED' AND r.requested_by IN (:beforeTag, :afterTag)
+      ORDER BY r.business_unit, r.requested_by, r.completed_at DESC
+    ), tzt AS (
+      SELECT s.security_id FROM opera.cloned_security_info_table s
+      JOIN opera.product_master_table pm ON pm.tenant_id = s.tenant_id AND pm.invenio_product_code = s.product_code
+      WHERE s.tenant_id = :tenant AND s.business_unit = 'OGP' AND pm.bbg_product_code = 'TZT' AND s.security_id IS NOT NULL
+    ), agg AS (
+      SELECT r.business_unit, r.tag, r.sd,
+             CASE WHEN h.business_unit = 'OGP' AND h.security_id IN (SELECT security_id FROM tzt) THEN 'OGP TZT' ELSE 'OTHER' END AS part,
+             count(*) AS row_count,
+             sum(hashtextextended(concat_ws('|', h.trade_id, h.security_id, h.product_code, h.deal_status, h.currency, h.maturity_date, h.p1_name, h.p2_name), 0)::numeric) AS key_hash,
+             coalesce(sum(nullif(h.active_lots, 'NaN')::numeric), 0) AS active_lots,
+             coalesce(sum(nullif(h.original_lots, 'NaN')::numeric), 0) AS original_lots,
+             coalesce(sum(nullif(h.lot_mult1, 'NaN')::numeric), 0) AS lot_mult1,
+             coalesce(sum(nullif(h.mult_factor, 'NaN')::numeric), 0) AS mult_factor,
+             coalesce(sum(nullif(h.curr_mult1, 'NaN')::numeric), 0) AS curr_mult1,
+             coalesce(sum(nullif(h.current_premium, 'NaN')::numeric), 0) AS current_premium,
+             coalesce(sum(nullif(h.mtm_nc, 'NaN')::numeric), 0) AS mtm_nc,
+             coalesce(sum(nullif(h.mtm_usd, 'NaN')::numeric), 0) AS mtm_usd,
+             coalesce(sum(nullif(h.cumulative_mtm_usd, 'NaN')::numeric), 0) AS cumulative_mtm_usd,
+             coalesce(sum(nullif(h.market_value, 'NaN')::numeric), 0) AS market_value,
+             coalesce(sum(nullif(h.premium_paid, 'NaN')::numeric), 0) AS premium_paid,
+             coalesce(sum(nullif(h.actual_price, 'NaN')::numeric), 0) AS actual_price,
+             coalesce(sum(nullif(h.actual_delta_1, 'NaN')::numeric), 0) AS actual_delta_1,
+             coalesce(sum(nullif(h.actual_gamma_11, 'NaN')::numeric), 0) AS actual_gamma_11,
+             coalesce(sum(nullif(h.actual_theta, 'NaN')::numeric), 0) AS actual_theta
+      FROM runs r
+      JOIN opera.recon_actual_snapshot h ON h.tenant_id = :tenant AND h.business_unit = r.business_unit AND h.settlement_date = r.sd AND h.run_id = r.uuid
+      GROUP BY 1, 2, 3, 4
+    ), b AS (SELECT * FROM agg WHERE tag = :beforeTag), a AS (SELECT * FROM agg WHERE tag = :afterTag), j AS (
+    SELECT coalesce(b.business_unit, a.business_unit) AS business_unit, coalesce(b.part, a.part) AS part,
+           CASE WHEN a.tag IS NULL THEN 'NOT BUILT AFTER' WHEN b.tag IS NULL THEN 'NOT BUILT BEFORE' WHEN a.sd <> b.sd THEN 'DIFFERENT DATE'
+                WHEN a.row_count <> b.row_count OR a.key_hash <> b.key_hash OR abs(b.active_lots - a.active_lots) > 0.01 OR abs(b.original_lots - a.original_lots) > 0.01 OR abs(b.lot_mult1 - a.lot_mult1) > 0.01 OR abs(b.mult_factor - a.mult_factor) > 0.01 OR abs(b.curr_mult1 - a.curr_mult1) > 0.01 OR abs(b.current_premium - a.current_premium) > 0.01 OR abs(b.mtm_nc - a.mtm_nc) > 0.01 OR abs(b.mtm_usd - a.mtm_usd) > 0.01 OR abs(b.cumulative_mtm_usd - a.cumulative_mtm_usd) > 0.01 OR abs(b.market_value - a.market_value) > 0.01 OR abs(b.premium_paid - a.premium_paid) > 0.01 OR abs(b.actual_price - a.actual_price) > 0.01 OR abs(b.actual_delta_1 - a.actual_delta_1) > 0.01 OR abs(b.actual_gamma_11 - a.actual_gamma_11) > 0.01 OR abs(b.actual_theta - a.actual_theta) > 0.01 THEN 'CHANGED' ELSE 'SAME' END AS result,
+           b.sd AS date_before, a.sd AS date_after, b.row_count AS rows_before, a.row_count AS rows_after,
+           b.active_lots AS active_lots_before, a.active_lots AS active_lots_after,
+           b.original_lots AS original_lots_before, a.original_lots AS original_lots_after,
+           b.lot_mult1 AS lot_mult1_before, a.lot_mult1 AS lot_mult1_after,
+           b.mult_factor AS mult_factor_before, a.mult_factor AS mult_factor_after,
+           b.curr_mult1 AS curr_mult1_before, a.curr_mult1 AS curr_mult1_after,
+           b.current_premium AS current_premium_before, a.current_premium AS current_premium_after,
+           b.mtm_nc AS mtm_nc_before, a.mtm_nc AS mtm_nc_after,
+           b.mtm_usd AS mtm_usd_before, a.mtm_usd AS mtm_usd_after,
+           b.cumulative_mtm_usd AS cumulative_mtm_usd_before, a.cumulative_mtm_usd AS cumulative_mtm_usd_after,
+           b.market_value AS market_value_before, a.market_value AS market_value_after,
+           b.premium_paid AS premium_paid_before, a.premium_paid AS premium_paid_after,
+           b.actual_price AS actual_price_before, a.actual_price AS actual_price_after,
+           b.actual_delta_1 AS actual_delta_1_before, a.actual_delta_1 AS actual_delta_1_after,
+           b.actual_gamma_11 AS actual_gamma_11_before, a.actual_gamma_11 AS actual_gamma_11_after,
+           b.actual_theta AS actual_theta_before, a.actual_theta AS actual_theta_after
+    FROM b FULL JOIN a ON a.business_unit = b.business_unit AND a.part = b.part
+    )
+    SELECT CASE WHEN j.part = 'OTHER' AND j.result <> 'SAME' THEN 1 ELSE 0 END AS problem, j.* FROM j ORDER BY 1 DESC, j.business_unit, j.part
+  ]]></sql>
+  <sql id="ogp-tzt-trades" db="target" timeout="1800" export="full"><![CDATA[
+    WITH runs AS (
+      SELECT DISTINCT ON (r.business_unit, r.requested_by) r.uuid, r.business_unit, r.requested_by AS tag, r.resolved_settlement_date AS sd
+      FROM opera.recon_refresh_run r
+      WHERE r.tenant_id = :tenant AND r.view_type = 'SETTLE_PRICING' AND r.status = 'COMPLETED' AND r.requested_by IN (:beforeTag, :afterTag)
+      ORDER BY r.business_unit, r.requested_by, r.completed_at DESC
+    ), tzt AS (
+      SELECT s.security_id FROM opera.cloned_security_info_table s
+      JOIN opera.product_master_table pm ON pm.tenant_id = s.tenant_id AND pm.invenio_product_code = s.product_code
+      WHERE s.tenant_id = :tenant AND s.business_unit = 'OGP' AND pm.bbg_product_code = 'TZT' AND s.security_id IS NOT NULL
+    ), t AS (
+      SELECT h.trade_id, h.security_id, max(h.p1_name) AS underlying, r.tag, max(h.active_lots) AS active_lots, max(h.lot_mult1) AS lot_mult1, max(h.mult_factor) AS mult_factor,
+             sum(h.mtm_nc) AS mtm_nc, sum(h.mtm_usd) AS mtm_usd
+      FROM runs r
+      JOIN opera.recon_settle_snapshot h ON h.tenant_id = :tenant AND h.business_unit = r.business_unit AND h.settlement_date = r.sd AND h.run_id = r.uuid
+      WHERE r.business_unit = 'OGP' AND h.security_id IN (SELECT security_id FROM tzt)
+      GROUP BY h.trade_id, h.security_id, r.tag
+    )
+    SELECT coalesce(b.trade_id, a.trade_id) AS trade_id, coalesce(b.security_id, a.security_id) AS security_id, coalesce(b.underlying, a.underlying) AS underlying,
+           b.active_lots AS active_lots_before, a.active_lots AS active_lots_after, b.lot_mult1 AS lot_mult1_before, a.lot_mult1 AS lot_mult1_after,
+           b.mult_factor AS mult_factor_before, a.mult_factor AS mult_factor_after, b.mtm_nc AS mtm_nc_before, a.mtm_nc AS mtm_nc_after,
+           b.mtm_usd AS mtm_usd_before, a.mtm_usd AS mtm_usd_after, a.mtm_usd - b.mtm_usd AS mtm_usd_change
+    FROM (SELECT * FROM t WHERE tag = :beforeTag) b
+    FULL JOIN (SELECT * FROM t WHERE tag = :afterTag) a ON a.trade_id = b.trade_id AND a.security_id = b.security_id
+    ORDER BY 3, 1
+  ]]></sql>
+  <expect ref="settle" rows="&gt;=1" reason="no rows means the two builds are missing"/>
+  <expect ref="settle" column="problem" equals="0" each="true" reason="only OGP TZT may change"/>
+  <expect ref="traders" column="problem" equals="0" each="true" reason="only OGP TZT may change"/>
+  <expect ref="actual" column="problem" equals="0" each="true" reason="only OGP TZT may change"/>
+  <expect ref="ogp-tzt-trades" rows="&gt;=1" reason="no OGP TZT trade means the fix was not tested"/>
+  <compress id="bundle" file="tzt-05-recon-before-after.zip"><include ref="settle"/><include ref="traders"/><include ref="actual"/><include ref="ogp-tzt-trades"/></compress>
+</rules>

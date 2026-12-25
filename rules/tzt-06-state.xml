@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules name="tzt-06-state">
+  <!--
+    What is installed and what has been built? Run before and after the deploy.
+    installed: does each object read the TZT month table (PR 409: three recon builders, PR 410: netting function, netting view, deal ticket view).
+    first-commit = 1 means the unreviewed first commit is installed. tagged-runs: the two builds per business unit with seconds taken. Read only.
+  -->
+  <parameters>
+    <param name="tenant" type="string" value="227cd5f5-4498-4dba-bda9-05b8edc41113"/>
+    <param name="beforeTag" type="string" value="tzt-before"/>
+    <param name="afterTag" type="string" value="tzt-after"/>
+  </parameters>
+  <sql id="installed" db="target" timeout="300" export="full"><![CDATA[
+    SELECT x.pr, x.object_name, x.d IS NOT NULL AS object_exists,
+           coalesce(position('extract_mult_factor_table' IN x.d) > 0, false) AS new_code,
+           CASE WHEN position('em.month_label IS NOT NULL' IN x.d) > 0 OR position('COALESCE(tzt.mult_factor' IN x.d) > 0 THEN 1 ELSE 0 END AS first_commit
+    FROM (
+      SELECT v.pr, v.object_name, CASE WHEN v.kind = 'view' THEN pg_get_viewdef(to_regclass('opera.' || v.object_name))
+             ELSE (SELECT string_agg(p.prosrc, ' ') FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'opera' AND p.proname = v.object_name) END AS d
+      FROM (VALUES (409, 'recon_materialize_settle', 'function'), (409, 'recon_materialize_traders', 'function'), (409, 'recon_materialize_actual', 'function'),
+                   (410, 'fn_netting_pnl_report', 'function'), (410, 'helper_netting_pnl_view', 'view'), (410, 'deal_ticket_security_info_table_view', 'view')) v(pr, object_name, kind)
+    ) x
+    ORDER BY x.pr, x.object_name
+  ]]></sql>
+  <sql id="tagged-runs" db="target" timeout="300" export="full"><![CDATA[
+    SELECT r.business_unit, r.view_type, r.requested_by AS tag, r.status, r.resolved_settlement_date, r.resolved_value_date, r.row_count, r.started_at, r.completed_at,
+           round(extract(epoch FROM r.completed_at - r.started_at)::numeric, 1) AS seconds, r.processor_plan::text AS processor_plan
+    FROM opera.recon_refresh_run r
+    WHERE r.tenant_id = :tenant AND r.requested_by IN (:beforeTag, :afterTag)
+    ORDER BY r.business_unit, r.view_type, r.started_at
+  ]]></sql>
+  <sql id="ogp-before-build" db="target" timeout="300" export="full"><![CDATA[
+    SELECT r.view_type, r.resolved_settlement_date, r.row_count, r.completed_at FROM opera.recon_refresh_run r
+    WHERE r.tenant_id = :tenant AND r.requested_by = :beforeTag AND r.status = 'COMPLETED' AND r.business_unit = 'OGP' AND r.view_type = 'SETTLE_PRICING'
+  ]]></sql>
+  <expect ref="installed" rows="6"/>
+  <expect ref="installed" column="first_commit" equals="0" each="true" reason="the unreviewed first commit must not be installed"/>
+  <expect ref="ogp-before-build" rows="&gt;=1" reason="build with rebuild_tag tzt-before BEFORE deploying, else before and after cannot be compared"/>
+  <compress id="bundle" file="tzt-06-state.zip"><include ref="installed"/><include ref="tagged-runs"/><include ref="ogp-before-build"/></compress>
+</rules>
